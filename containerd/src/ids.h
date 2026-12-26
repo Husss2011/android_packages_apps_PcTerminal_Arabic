@@ -19,8 +19,12 @@
 #define CONTAINER_USER_ID 1000u
 /* media_rw: the group of Android's storage (vold's external volumes, MediaProvider's files). */
 #define AID_MEDIA_RW 1023u
-/* make_idmap_userns_keeping: no uid kept as itself. */
+/* An id map (sysops_linux.c, idmap_spec) without a kept uid or another gid. */
 #define NO_KEPT_UID 0xffffffffu
+/* Where MediaProvider's own gid shows on the storage: the last id of the range, which no account or distro
+ * uses. A file Android wrote in a folder without media_rw's setgid bit has that group (#595); mapped, the
+ * account can chmod it and container root can read it, and the group gives no access to anyone. */
+#define CONTAINER_APP_GID (CONTAINER_ID_COUNT - 1u)
 /* Where host gid media_rw shows inside a container: the first id past its range, so it is only ever a
  * supplementary group of the person's account (README, "External storage"). */
 #define CONTAINER_MEDIA_RW_GID CONTAINER_ID_COUNT

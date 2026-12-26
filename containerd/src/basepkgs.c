@@ -40,6 +40,10 @@ struct base_profile {
  * intel-media-driver and libva-intel-driver are RPM Fusion's, skipped without it. xdg-desktop-portal is the
  * frontend of the bundle's pc-portal (PcWayland's README, "Portals"): screen sharing (OBS, browsers), Android's file
  * picker, screenshots and printing reach Android only through it. Every family names it the same.
+ * libGL.so.1, libEGL.so.1 and libGLESv2.so.2 are glvnd's, which Mesa's GLX and EGL packages do not pull in on Debian:
+ * libgl1, libegl1 and libgles2 there (AppImages of Electron and Tauri apps link libGL.so.1, #595). Fedora's
+ * mesa-libGL and mesa-libEGL, openSUSE's Mesa-libGL1 and Mesa-libEGL1, Arch's mesa, Alpine's mesa-gl and Void's libGL
+ * bring them.
  */
 
 static const struct base_profile APT = {
@@ -48,7 +52,7 @@ static const struct base_profile APT = {
 	"apt-get install -y --no-install-recommends -o Dpkg::Options::=--force-confold",
 	"pipewire pipewire-pulse wireplumber",
 	"libpipewire-0.3-modules libspa-0.2-modules pipewire-alsa libpulse0 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 "
-	"libegl1 libgbm1 libwayland-egl1 mesa-vulkan-drivers mesa-va-drivers intel-media-va-driver i965-va-driver vainfo "
+	"libgl1 libegl1 libgles2 libgbm1 libwayland-egl1 mesa-vulkan-drivers mesa-va-drivers intel-media-va-driver i965-va-driver vainfo "
 	"xdg-desktop-portal",
 };
 
