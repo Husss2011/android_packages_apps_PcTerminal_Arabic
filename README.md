@@ -254,7 +254,9 @@ NixOS, OpenWrt, Slackware, BusyBox, ALT Linux and Plamo have no table: their pac
 container is left as it came. Each profile has the **sound** packages (`pipewire`, the PulseAudio server,
 `wireplumber`: all of them or the run fails) and the **optional** ones, tried together and then one by one so a
 name a release does not have is only skipped: the PipeWire ALSA and Pulse client libraries, Mesa's DRI/EGL/GBM/GL
-libraries (Gallium: iris and crocus for Intel, radeonsi and r600 for AMD, nouveau, virgl and llvmpipe as the
+libraries with glvnd's `libGL.so.1`, `libEGL.so.1` and `libGLESv2.so.2` that AppImages of Electron and Tauri apps
+link (Debian and Ubuntu name them `libgl1`, `libegl1` and `libgles2`, which Mesa's packages do not pull in; #595)
+(Gallium: iris and crocus for Intel, radeonsi and r600 for AMD, nouveau, virgl and llvmpipe as the
 fallback), the Vulkan drivers (anv and hasvk, radv, nvk, venus, lavapipe) and the VA-API drivers (Mesa's for AMD and
 Nvidia, `intel-media-driver` for Broadwell and newer, `i965` for older Intel). Every driver is installed, whatever
 the GPU: a container cannot know where it will run (a laptop, a desktop, a virtual machine, a restored backup), each
