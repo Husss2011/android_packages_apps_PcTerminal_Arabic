@@ -385,6 +385,12 @@ owned by MediaProvider and `media_rw` on disk, as if an Android app had written 
 (the home itself, Download, Android) belong to the user `media_rw`, and the kernel refuses any write to a file
 whose owner an id-mapped mount does not map, so the same namespace also maps uid `media_rw` to itself: a host id
 no process of the container has, shown there as `nobody`, and the container user writes through the group (#79).
+vold makes the storage folder setgid with group `media_rw`, so what Android writes in it keeps that group. A file
+MediaProvider writes in a folder without the setgid bit gets MediaProvider's own gid instead (an app's gid is its
+uid). The kernel refuses `chmod` of a file whose group the id-mapped mount does not map (`EOVERFLOW`), and container
+root's capabilities do not reach it, so `chmod +x` of an AppImage failed and `sudo dnf install ./file.rpm` did not
+find the file (#595). The namespace therefore also maps MediaProvider's gid, to the container's gid 65535: an id
+no account or distro uses, so those files can be changed and read by root, and the group gives no access to anyone.
 The clone is recursive, so a network share Files has mounted in the storage (`~/mnt/<name>`: CIFS, NFS or FUSE)
 comes with it. Those file systems take no id map, and the kernel refuses a recursive map of a tree that holds one,
 so the daemon then maps the storage alone and the share stays as Files mounted it (owned by `media_rw`, whose
@@ -426,9 +432,11 @@ its own instead:
 - **Seen from Android.** The folder is in the person's storage, so Android's Files app (and any app with access to
   the storage) shows it at `linux/<name>/home`, for example `/storage/emulated/<userId>/linux/<name>/home`.
   Files the container writes are owned on disk by MediaProvider's uid, as for the default home.
-- **Permissions.** The daemon makes `linux` and `linux/<name>` as `media_rw:media_rw` 0775, like Android's own storage
-  folders, and `home` owned by MediaProvider's uid with group `media_rw` (0775), at the container's creation and
-  at every start. The id-mapped mount shows that owner as the container's user, so the home belongs to the account
+- **Permissions.** The daemon makes `linux` and `linux/<name>` as `media_rw:media_rw` 02775, like Android's own storage
+  folders, and `home` owned by MediaProvider's uid with group `media_rw` (02775), at the container's creation and
+  at every start. The setgid bit is what vold gives the storage folder: files Android writes in the home (Files, a
+  browser's downloads) keep the group `media_rw`. Folders made before it lacked the bit, and get it at the next
+  start (#595). The id-mapped mount shows that owner as the container's user, so the home belongs to the account
   (`ls -ld ~` says the user, not `nobody`) and tools that check the home's owner (gpg, ssh, sudo, makepkg) are satisfied.
   Without MediaProvider's uid (the packages list unreadable) the folder belongs to the container user's host id. With
   a kernel that refuses the id map the folder is bound as is and `media_rw`'s group (a supplementary group of the

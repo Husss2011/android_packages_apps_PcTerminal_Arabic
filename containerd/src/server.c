@@ -238,6 +238,10 @@ static unsigned read_storage_uid(const struct request *q)
 	return read_text_file(q->s->env->packages_list, text, sizeof text) ? 0 : find_storage_uid(text, q->user);
 }
 
+/* setgid, as vold makes /data/media/<user>: what Android writes in them (Files, a browser's downloads) gets
+ * media_rw's group, not MediaProvider's own gid (#595). */
+#define OWN_FOLDER_MODE (S_ISGID | 0775)
+
 /* <media_root>/<user>/linux/<name>/home, in the person's storage (README, "Own home"): the folders above it
  * belong to media_rw as Android's own storage folders do, the home to the owner the container's user maps to
  * (MediaProvider's uid, else the user's own host id). Made best effort: without it the init makes a home inside the rootfs. */
@@ -249,9 +253,9 @@ static void prepare_own_home(struct request *q, const struct container *c)
 		const char *name;
 		unsigned uid, gid;
 		mode_t mode;
-	} const folders[] = { { "linux", AID_MEDIA_RW, AID_MEDIA_RW, 0775 },
-			      { c->name, AID_MEDIA_RW, AID_MEDIA_RW, 0775 },
-			      { "home", storage_uid ? storage_uid : user_id, storage_uid ? AID_MEDIA_RW : user_id, 0775 } };
+	} const folders[] = { { "linux", AID_MEDIA_RW, AID_MEDIA_RW, OWN_FOLDER_MODE },
+			      { c->name, AID_MEDIA_RW, AID_MEDIA_RW, OWN_FOLDER_MODE },
+			      { "home", storage_uid ? storage_uid : user_id, storage_uid ? AID_MEDIA_RW : user_id, OWN_FOLDER_MODE } };
 	char root[PATH_MAX];
 	if (!env->media_root)
 		return;
@@ -264,9 +268,11 @@ static void prepare_own_home(struct request *q, const struct container *c)
 			fprintf(stderr, "pc-containerd: %s: own home folder %s keeps its owner\n", c->name, folders[i].name);
 		if (made)
 			fchmodat(dir, folders[i].name, folders[i].mode, 0);
-		int next = !fstatat(dir, folders[i].name, &st, AT_SYMLINK_NOFOLLOW) && S_ISDIR(st.st_mode)
-				   ? openat(dir, folders[i].name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-				   : -1;
+		int is_dir = !fstatat(dir, folders[i].name, &st, AT_SYMLINK_NOFOLLOW) && S_ISDIR(st.st_mode);
+		/* Folders made before the setgid bit get it at the next start (#595). */
+		if (is_dir && !(st.st_mode & S_ISGID))
+			fchmodat(dir, folders[i].name, (st.st_mode & 07777) | S_ISGID, 0);
+		int next = is_dir ? openat(dir, folders[i].name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
 		close(dir);
 		dir = next;
 	}

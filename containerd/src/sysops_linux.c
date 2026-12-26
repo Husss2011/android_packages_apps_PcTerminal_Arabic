@@ -118,9 +118,35 @@ static void __attribute__((noreturn)) fail_exit(int status, const char *what, in
 
 /* ---- the person's storage, id-mapped ---------------------------------------------------- */
 
-/* A user namespace that only maps (inside -> outside): uid and gid apart, and [kept_uid] to itself unless it is
- * NO_KEPT_UID. Its fd, or -1. */
-static int make_idmap_userns_keeping(unsigned uid_inside, unsigned gid_inside, unsigned outside, unsigned kept_uid)
+/* A user namespace that only maps (inside -> outside): uid and gid apart, [kept_uid] to itself and
+ * [other_gid] to other_gid_outside, each unless it is NO_KEPT_UID. Its fd, or -1. */
+struct idmap_spec {
+	unsigned uid_inside, gid_inside, outside;
+	unsigned kept_uid;
+	unsigned other_gid, other_gid_outside;
+};
+
+static void append_map_line(char *map, size_t cap, unsigned inside, unsigned outside)
+{
+	size_t n = strlen(map);
+	if (inside != NO_KEPT_UID)
+		snprintf(map + n, cap - n, "%u %u 1\n", inside, outside);
+}
+
+static int write_idmap(int pid, const struct idmap_spec *m)
+{
+	char map[96] = "";
+	append_map_line(map, sizeof map, m->uid_inside, m->outside);
+	append_map_line(map, sizeof map, m->kept_uid, m->kept_uid);
+	if (write_proc_file(pid, "uid_map", map))
+		return -1;
+	*map = 0;
+	append_map_line(map, sizeof map, m->gid_inside, m->outside);
+	append_map_line(map, sizeof map, m->other_gid, m->other_gid_outside);
+	return write_proc_file(pid, "gid_map", map);
+}
+
+static int make_idmap_userns_with(const struct idmap_spec *m)
 {
 	int ready[2], hold[2];
 	if (pipe2(ready, O_CLOEXEC) || pipe2(hold, O_CLOEXEC))
@@ -135,17 +161,11 @@ static int make_idmap_userns_keeping(unsigned uid_inside, unsigned gid_inside, u
 		read(hold[0], &c, 1);
 		_exit(0);
 	}
-	char c = 0, map[64], path[64];
+	char c = 0, path[64];
 	int fd = -1;
-	if (pid > 0 && !read_all(ready[0], &c, 1) && c == 'K') {
-		int n = snprintf(map, sizeof map, "%u %u 1\n", uid_inside, outside);
-		if (kept_uid != NO_KEPT_UID)
-			snprintf(map + n, sizeof map - (size_t)n, "%u %u 1\n", kept_uid, kept_uid);
-		int failed = write_proc_file(pid, "uid_map", map);
-		snprintf(map, sizeof map, "%u %u 1\n", gid_inside, outside);
-		failed = failed || write_proc_file(pid, "gid_map", map);
+	if (pid > 0 && !read_all(ready[0], &c, 1) && c == 'K' && !write_idmap(pid, m)) {
 		snprintf(path, sizeof path, "/proc/%d/ns/user", pid);
-		fd = failed ? -1 : open(path, O_RDONLY | O_CLOEXEC);
+		fd = open(path, O_RDONLY | O_CLOEXEC);
 	}
 	close(hold[1]);
 	if (pid > 0)
@@ -156,7 +176,8 @@ static int make_idmap_userns_keeping(unsigned uid_inside, unsigned gid_inside, u
 
 int make_idmap_userns(unsigned uid_inside, unsigned gid_inside, unsigned outside)
 {
-	return make_idmap_userns_keeping(uid_inside, gid_inside, outside, NO_KEPT_UID);
+	struct idmap_spec m = { uid_inside, gid_inside, outside, NO_KEPT_UID, NO_KEPT_UID, 0 };
+	return make_idmap_userns_with(&m);
 }
 
 /* Where the id map goes: the whole tree, else the storage alone. A network share mounted in the storage
@@ -183,10 +204,12 @@ static int make_storage_mount(const struct sys_env *env, const struct start_spec
 	int tree = (int)syscall(SYS_open_tree, AT_FDCWD, home->source, OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC | AT_RECURSIVE);
 	/* The storage's folders belong to the user media_rw. The kernel refuses any write to a file whose owner the
 	 * id-mapped mount does not map (#79: no folder or file could be made in the home), so media_rw stays
-	 * media_rw: a host id no process of the container has, shown there as nobody. */
-	int userns = tree >= 0 ? make_idmap_userns_keeping(spec->storage_uid, AID_MEDIA_RW, spec->id_base + CONTAINER_USER_ID,
-							     AID_MEDIA_RW)
-			       : -1;
+	 * media_rw: a host id no process of the container has, shown there as nobody. It also refuses chmod of a
+	 * file whose group is not mapped (EOVERFLOW), and container root's capabilities do not reach it: files
+	 * MediaProvider wrote with its own gid (an app's gid is its uid) map to CONTAINER_APP_GID (#595). */
+	struct idmap_spec m = { spec->storage_uid,    AID_MEDIA_RW, spec->id_base + CONTAINER_USER_ID, AID_MEDIA_RW,
+				spec->storage_uid, spec->id_base + CONTAINER_APP_GID };
+	int userns = tree >= 0 ? make_idmap_userns_with(&m) : -1;
 	int failed = userns < 0 || set_storage_idmap(tree, userns);
 	if (userns >= 0)
 		close(userns);
