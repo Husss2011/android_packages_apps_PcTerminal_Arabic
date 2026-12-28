@@ -1,5 +1,6 @@
 package org.lineageos.pcterminal.ui
 
+import android.view.MotionEvent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEvent
@@ -43,8 +44,32 @@ private val UNIT_COLUMNS: Map<SelectionUnit, (Float, Int) -> Int> = mapOf(
     SelectionUnit.LINE to { x, cols -> floor(x).toInt().coerceIn(0, cols - 1) },
 )
 
-/** One thing the wheel can do: [use] it when [matches]; lines > 0 is towards the newest output. */
-private class WheelUse(val matches: (PointerEvent) -> Boolean, val use: (PointerInputChange, PointerEvent, Int) -> Unit)
+/**
+ * One thing the wheel can do: [use] it when [matches]; lines > 0 is towards the newest output. [step] is how many
+ * lines one unit of it moves (a wheel notch sent to the program moves [SCROLL_LINES]), so a touchpad scroll
+ * hands it whole units only.
+ */
+private class WheelUse(
+    val step: Int,
+    val matches: (PointerEvent) -> Boolean,
+    val use: (PointerInputChange, PointerEvent, Int) -> Unit,
+)
+
+/** A touchpad's scroll, pinch and multi-finger swipe arrive as a fake finger with one of these classifications. */
+private val TOUCHPAD_GESTURES = setOf(
+    MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE,
+    MotionEvent.CLASSIFICATION_MULTI_FINGER_SWIPE,
+    MotionEvent.CLASSIFICATION_PINCH,
+)
+
+/** A touchpad gesture, not a finger on the screen: it presses no button and brings no on-screen keyboard. */
+fun isTouchpadGesture(event: PointerEvent): Boolean = event.classification in TOUCHPAD_GESTURES
+
+/** The Y distance of a touchpad scroll event, in pixels, positive towards the newest output. */
+private fun readScrollDistance(motion: MotionEvent): Float =
+    (0 until motion.historySize).fold(motion.getAxisValue(MotionEvent.AXIS_GESTURE_SCROLL_Y_DISTANCE)) { sum, index ->
+        sum + motion.getHistoricalAxisValue(MotionEvent.AXIS_GESTURE_SCROLL_Y_DISTANCE, index)
+    }
 
 /** Where the buttons held now go: the program, or the terminal's own selection, menu and paste. */
 private interface MouseTarget {
@@ -58,6 +83,7 @@ private interface MouseTarget {
  * wheel go to the program, unless Shift is held, as in other terminals. Otherwise the left button selects
  * (double click: words, triple click: lines), the right one opens the menu, the middle one pastes the last
  * selection and the wheel scrolls back (on the alternate screen, where there is no history, it sends arrows).
+ * A touchpad's two-finger scroll does what the wheel does, one line per line height the fingers move.
  */
 class MouseHandler(private val state: TerminalViewState, private val metrics: CellMetrics, doubleClickMs: Long) {
     private val session = state.session
@@ -67,16 +93,20 @@ class MouseHandler(private val state: TerminalViewState, private val metrics: Ce
     private var held = emptySet<MouseButton>()
     private var target: MouseTarget = selection
 
+    /** Lines of the current touchpad scroll not yet handed to a [WheelUse]. */
+    private var fingerLines = 0f
+
     /** Ordered: the first use of the wheel that matches takes the turn. */
     private val wheels = listOf(
-        WheelUse(::isForProgram, ::sendWheel),
-        WheelUse({ session.isAlternateScreen }) { _, _, lines -> sendArrows(lines) },
-        WheelUse({ true }) { _, _, lines -> state.scrollBy(-lines) },
+        WheelUse(SCROLL_LINES, ::isForProgram, ::sendWheel),
+        WheelUse(1, { session.isAlternateScreen }) { _, _, lines -> sendArrows(lines) },
+        WheelUse(1, { true }) { _, _, lines -> state.scrollBy(-lines) },
     )
 
     fun onPointerEvent(event: PointerEvent) {
         val change = event.changes.firstOrNull() ?: return
         if (event.type == PointerEventType.Scroll) return onWheel(change, event)
+        if (isTouchpadGesture(event)) return onTouchpadGesture(change, event)
         val pressed = findPressed(change, event)
         if (held.isEmpty()) target = if (isForProgram(event)) program else selection
         val previous = held
@@ -99,6 +129,26 @@ class MouseHandler(private val state: TerminalViewState, private val metrics: Ce
         val lines = (change.scrollDelta.y * SCROLL_LINES).roundToInt()
         if (lines == 0) return
         wheels.first { it.matches(event) }.use(change, event, lines)
+    }
+
+    /**
+     * A touchpad's two-finger scroll: the fake finger's down and up start and end it, its moves carry the
+     * distance (per batched sample, not accumulated). Pinches and multi-finger swipes are left alone.
+     */
+    private fun onTouchpadGesture(change: PointerInputChange, event: PointerEvent) {
+        if (event.classification != MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE) return
+        if (event.type != PointerEventType.Move) return resetFingerScroll()
+        val motion = event.motionEvent ?: return
+        fingerLines += readScrollDistance(motion) / metrics.height
+        val wheel = wheels.first { it.matches(event) }
+        val units = (fingerLines / wheel.step).toInt()
+        if (units == 0) return
+        fingerLines -= units * wheel.step
+        wheel.use(change, event, units * wheel.step)
+    }
+
+    private fun resetFingerScroll() {
+        fingerLines = 0f
     }
 
     /** One wheel button press per notch, down for a positive [lines]. */

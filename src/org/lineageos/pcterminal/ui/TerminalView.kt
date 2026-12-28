@@ -179,8 +179,10 @@ private fun TerminalCanvas(
                     while (true) {
                         val event = awaitPointerEvent()
                         if (event.type == PointerEventType.Press) focus.requestFocus()
-                        // A finger or a pen brings the on-screen keyboard back; a mouse click does not.
-                        if (event.type == PointerEventType.Press && event.changes.any { it.type in TOUCH_POINTERS }) keyboard.show()
+                        // A finger or a pen brings the on-screen keyboard back; a mouse click and a touchpad
+                        // gesture (whose fake finger looks like a touch) do not.
+                        val isTouch = event.changes.any { it.type in TOUCH_POINTERS } && !isTouchpadGesture(event)
+                        if (event.type == PointerEventType.Press && isTouch) keyboard.show()
                         mouse.onPointerEvent(event)
                     }
                 }
