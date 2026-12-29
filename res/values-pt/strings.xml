@@ -122,4 +122,10 @@
     <string name="install_note_ubuntu">No Ubuntu, o Firefox, o Chromium e o Thunderbird do apt não funcionam aqui. Instale pelo Flathub com o Flatpak.</string>
     <string name="setting_osc52_read">Programas podem ler a área de transferência</string>
     <string name="setting_osc52_read_hint">Programas no terminal, inclusive por SSH, podem ler o que você copiou.</string>
+    <string name="option_systemd">Iniciar com o systemd</string>
+    <string name="option_systemd_hint">Serviços como Docker, PostgreSQL e sshd sobem sozinhos. Vale a partir do próximo início.</string>
+    <string name="option_microphone">Microfone para apps Linux</string>
+    <string name="microphone_ask">Perguntar</string>
+    <string name="microphone_allow">Permitir</string>
+    <string name="microphone_deny">Bloquear</string>
 </resources>

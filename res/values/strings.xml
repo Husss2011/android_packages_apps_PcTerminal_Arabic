@@ -122,4 +122,10 @@
     <string name="install_note_ubuntu">Firefox, Chromium and Thunderbird from apt do not work in Ubuntu here. Install them from Flathub with Flatpak.</string>
     <string name="setting_osc52_read">Programs can read the clipboard</string>
     <string name="setting_osc52_read_hint">Programs in the terminal, also over SSH, can read what you copied.</string>
+    <string name="option_systemd">Start with systemd</string>
+    <string name="option_systemd_hint">Services such as Docker, PostgreSQL and sshd start by themselves. Takes effect at the next start.</string>
+    <string name="option_microphone">Microphone for Linux apps</string>
+    <string name="microphone_ask">Ask</string>
+    <string name="microphone_allow">Allow</string>
+    <string name="microphone_deny">Block</string>
 </resources>

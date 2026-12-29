@@ -9,7 +9,11 @@ struct base_profile {
 	const char *refresh;  /* the package lists (and, on Arch, the keyring the packages are checked with) */
 	const char *install;  /* the install command, no questions asked, ending where the package names go */
 	const char *core;     /* sound: all of it or the run fails */
-	const char *optional; /* Mesa, the media drivers and the portal: what the repositories do not have is skipped */
+	const char *optional; /* Mesa, the media drivers, the portal, dconf, the keyring, CUPS: what the repositories do not have is skipped */
+	/* Updates (README, "Updates"): a shell command that prints how many packages can be upgraded, after refresh, and
+	 * the upgrade itself, no questions asked. */
+	const char *count_updates;
+	const char *upgrade;
 };
 
 #define STRINGIFY(x) #x
@@ -43,7 +47,9 @@ struct base_profile {
  * libGL.so.1, libEGL.so.1 and libGLESv2.so.2 are glvnd's, which Mesa's GLX and EGL packages do not pull in on Debian:
  * libgl1, libegl1 and libgles2 there (AppImages of Electron and Tauri apps link libGL.so.1, #595). Fedora's
  * mesa-libGL and mesa-libEGL, openSUSE's Mesa-libGL1 and Mesa-libEGL1, Arch's mesa, Alpine's mesa-gl and Void's libGL
- * bring them.
+ * bring them. dconf is GSettings' backend: without it Android's dark mode, accent, font size and clock never stick
+ * (README, "Android's settings"). gnome-keyring and libsecret keep the passwords of VS Code, Chrome and Element (the
+ * session unlocks it, README "Keyring"); CUPS lets LibreOffice and Qt apps print through Android (README, "Printing").
  */
 
 static const struct base_profile APT = {
@@ -53,7 +59,9 @@ static const struct base_profile APT = {
 	"pipewire pipewire-pulse wireplumber",
 	"libpipewire-0.3-modules libspa-0.2-modules pipewire-alsa libpulse0 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 "
 	"libgl1 libegl1 libgles2 libgbm1 libwayland-egl1 mesa-vulkan-drivers mesa-va-drivers intel-media-va-driver i965-va-driver vainfo "
-	"xdg-desktop-portal",
+	"xdg-desktop-portal dconf-gsettings-backend gnome-keyring libsecret-1-0 cups-daemon cups-client",
+	"apt-get -s -o Debug::NoLocking=1 dist-upgrade 2>/dev/null | grep -c '^Inst '",
+	"apt-get -y -o Dpkg::Options::=--force-confold dist-upgrade",
 };
 
 static const struct base_profile DNF = {
@@ -63,7 +71,9 @@ static const struct base_profile DNF = {
 	"pipewire pipewire-pulseaudio wireplumber",
 	"pipewire-alsa pulseaudio-libs mesa-dri-drivers mesa-libEGL mesa-libgbm mesa-libGL libwayland-egl "
 	"mesa-vulkan-drivers mesa-va-drivers libva-intel-media-driver intel-media-driver libva-intel-driver libva-utils "
-	"xdg-desktop-portal",
+	"xdg-desktop-portal dconf gnome-keyring libsecret cups",
+	"dnf -q -C list --upgrades 2>/dev/null | grep -cE '^[^ ]+\\.[^ ]+ +[^ ]+ +[^ ]+$'",
+	"dnf -y upgrade",
 };
 
 /*
@@ -78,7 +88,10 @@ static const struct base_profile PACMAN = {
 	"pacman -Su --needed --noconfirm",
 	"pipewire pipewire-pulse wireplumber",
 	"pipewire-alsa libpulse mesa vulkan-intel vulkan-radeon vulkan-nouveau vulkan-swrast vulkan-virtio "
-	"intel-media-driver libva-intel-driver libva-utils xdg-desktop-portal",
+	"intel-media-driver libva-intel-driver libva-utils xdg-desktop-portal dconf gnome-keyring libsecret cups",
+	/* pacman -Sy alone would be a partial upgrade: checkupdates (pacman-contrib) syncs a copy of the databases. */
+	"if command -v checkupdates >/dev/null; then checkupdates | grep -c .; else echo -1; fi",
+	"pacman -Syu --noconfirm",
 };
 
 static const struct base_profile APK = {
@@ -88,7 +101,9 @@ static const struct base_profile APK = {
 	"pipewire pipewire-pulse wireplumber",
 	"pipewire-alsa libpulse mesa-dri-gallium mesa-egl mesa-gbm mesa-gl wayland-libs-egl mesa-vulkan-intel "
 	"mesa-vulkan-ati mesa-vulkan-nouveau mesa-vulkan-swrast mesa-vulkan-virtio mesa-va-gallium intel-media-driver "
-	"libva-intel-driver libva-utils xdg-desktop-portal",
+	"libva-intel-driver libva-utils xdg-desktop-portal dconf gnome-keyring libsecret cups",
+	"apk version -l '<' 2>/dev/null | tail -n +2 | grep -c .",
+	"apk upgrade",
 };
 
 static const struct base_profile ZYPPER = {
@@ -98,7 +113,9 @@ static const struct base_profile ZYPPER = {
 	"pipewire pipewire-pulseaudio wireplumber",
 	"pipewire-alsa libpulse0 Mesa-dri Mesa-libEGL1 Mesa-libGL1 libgbm1 libwayland-egl1 libvulkan_intel "
 	"libvulkan_radeon libvulkan_nouveau libvulkan_virtio libvulkan_lvp Mesa-gallium Mesa-libva intel-media-driver "
-	"intel-vaapi-driver libva-utils xdg-desktop-portal",
+	"intel-vaapi-driver libva-utils xdg-desktop-portal dconf gnome-keyring libsecret-1-0 cups",
+	"zypper -nq list-updates 2>/dev/null | grep -c '^v '",
+	"zypper -n update",
 };
 
 /* Void is not checked against its repository: the sound packages are the ones its handbook names. */
@@ -108,7 +125,9 @@ static const struct base_profile XBPS = {
 	"xbps-install -y",
 	"pipewire wireplumber",
 	"libpulse alsa-pipewire mesa-dri libEGL libgbm libGL mesa-vulkan-intel mesa-vulkan-radeon mesa-vulkan-lvp "
-	"mesa-vaapi intel-media-driver libva-intel-driver libva-utils xdg-desktop-portal",
+	"mesa-vaapi intel-media-driver libva-intel-driver libva-utils xdg-desktop-portal dconf gnome-keyring libsecret cups",
+	"xbps-install -un 2>/dev/null | grep -c .",
+	"xbps-install -yu xbps && xbps-install -yu",
 };
 
 /* ---- the distributions ---------------------------------------------------------------------- */
@@ -190,5 +209,55 @@ int build_base_script(const struct base_profile *p, int is_waited, char *out, si
 			 ": > /" BASE_DONE "\n",
 			 LOCKS[!!is_waited], p->prepare, p->refresh, p->install, p->core, p->install, p->optional, p->optional,
 			 p->install);
+	return n < 0 || (size_t)n >= cap ? -1 : 0;
+}
+
+/* ---- updates -------------------------------------------------------------------------------- */
+
+/* The package managers' part, as the container's root: refresh (not on Arch, where checkupdates does its own),
+ * count, and for an upgrade the upgrade and a new count. Flatpak's system installation is counted and upgraded here
+ * too; the user's own installation is the user script's. Results go to UPDATES_DIR, read by the daemon. */
+int build_updates_script(const struct base_profile *p, int is_upgrade, char *out, size_t cap)
+{
+	int is_pacman = p == &PACMAN;
+	int n = snprintf(out, cap,
+			 "mkdir -p /var/log /run\n"
+			 "exec 9>/run/pc-updates.lock\n"
+			 "command -v flock >/dev/null 2>&1 && { flock -n 9 || exit 0; }\n"
+			 "exec >/" UPDATES_LOG " 2>&1\n"
+			 "export HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
+			 "d=/" UPDATES_DIR "\n"
+			 "fail() { rm -f $d/state; exit 1; }\n"
+			 "echo %s > $d/state\n"
+			 "f=0\n"
+			 "%s\n"
+			 "%s%s || f=1\n"
+			 "%s%s%s"
+			 "n=$(%s); [ -n \"$n\" ] || n=-1\n"
+			 "s=0; command -v flatpak >/dev/null && [ -d /var/lib/flatpak/repo ] && "
+			 "s=$(flatpak remote-ls --system --updates --columns=application 2>/dev/null | grep -c .)\n"
+			 "printf '{\"checked\":%%s,\"packages\":%%s,\"system_flatpaks\":%%s,\"failed\":%%s}\\n' \"$(date +%%s)\" \"$n\" \"$s\" $f "
+			 "> $d/packages.json.new && mv $d/packages.json.new $d/packages.json\n"
+			 "rm -f $d/state\n",
+			 is_upgrade ? "upgrading" : "checking", p->prepare, is_pacman ? ": " : "", p->refresh,
+			 is_upgrade ? "{ " : "", is_upgrade ? p->upgrade : "",
+			 is_upgrade ? " && { ! command -v flatpak >/dev/null || [ ! -d /var/lib/flatpak/repo ] || "
+				      "flatpak update -y --system --noninteractive; }; } || f=1\n" : "",
+			 p->count_updates);
+	return n < 0 || (size_t)n >= cap ? -1 : 0;
+}
+
+/* The user's own Flatpak installation (FLATPAK_USER_DIR), as the user. */
+int build_user_updates_script(int is_upgrade, char *out, size_t cap)
+{
+	int n = snprintf(out, cap,
+			 "command -v flatpak >/dev/null || exit 0\n"
+			 "d=/" UPDATES_DIR "\n"
+			 "f=0\n"
+			 "%s"
+			 "u=$(flatpak remote-ls --user --updates --columns=application 2>/dev/null | grep -c .)\n"
+			 "printf '{\"checked\":%%s,\"flatpaks\":%%s,\"failed\":%%s}\\n' \"$(date +%%s)\" \"$u\" $f "
+			 "> $d/flatpak.json.new && mv $d/flatpak.json.new $d/flatpak.json\n",
+			 is_upgrade ? "flatpak update -y --user --noninteractive >/dev/null 2>&1 || f=1\n" : "");
 	return n < 0 || (size_t)n >= cap ? -1 : 0;
 }

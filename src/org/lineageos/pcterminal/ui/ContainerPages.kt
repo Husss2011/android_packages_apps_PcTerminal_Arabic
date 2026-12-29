@@ -17,9 +17,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,6 +46,7 @@ import org.lineageos.pcterminal.core.Container
 import org.lineageos.pcterminal.core.ContainerError
 import org.lineageos.pcterminal.core.ContainerState
 import org.lineageos.pcterminal.core.Formats
+import org.lineageos.pcterminal.core.MicrophoneChoice
 import org.lineageos.pcterminal.core.Names
 
 private val PAGE_MAX_WIDTH = 960.dp
@@ -193,6 +196,36 @@ private fun ManageCard(
                 OutlinedButton(onClick = onBackup, enabled = !isBusy && !isRunning) { Text(stringResource(R.string.action_backup)) }
                 OutlinedButton(onClick = { onDialog(Dialog.Delete(container.name)) }, enabled = !isBusy) { Text(stringResource(R.string.action_delete)) }
             }
+            MicrophoneRow(container, isBusy, viewModel)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.option_systemd))
+                    Text(stringResource(R.string.option_systemd_hint), style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(checked = container.isSystemd, onCheckedChange = { viewModel.setSystemd(container.name, it) }, enabled = !isBusy)
+            }
+        }
+    }
+}
+
+private val MICROPHONE_LABELS: Map<MicrophoneChoice, Int> = mapOf(
+    MicrophoneChoice.ASK to R.string.microphone_ask,
+    MicrophoneChoice.ALLOW to R.string.microphone_allow,
+    MicrophoneChoice.DENY to R.string.microphone_deny,
+)
+
+/** Whether the container's apps get the microphone (README, "Microphone"): ask the first time, always, never. */
+@Composable
+private fun MicrophoneRow(container: Container, isBusy: Boolean, viewModel: TerminalViewModel) {
+    Text(stringResource(R.string.option_microphone))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        MICROPHONE_LABELS.forEach { (choice, label) ->
+            FilterChip(
+                selected = container.microphone == choice,
+                onClick = { viewModel.setMicrophone(container.name, choice) },
+                label = { Text(stringResource(label)) },
+                enabled = !isBusy,
+            )
         }
     }
 }

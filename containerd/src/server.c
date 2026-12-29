@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "server.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -47,6 +48,8 @@
 #define KILL_WAIT_STEPS 20
 #define TERM_WAIT_STEPS 20 /* of STEP_MS: a closed app's grace after SIGTERM */
 #define STEP_MS 100
+/* SIGRTMIN+3 as systemd counts it (glibc's SIGRTMIN is 34; bionic's macro is not the same number). */
+#define SYSTEMD_HALT_SIGNAL 37
 #define TERMINAL_MAX 1000
 #define BACKUP_ZSTD_LEVEL 3
 #define BASE_LOG_TAIL 16384 /* bytes of each container's base package log in base_logs */
@@ -173,6 +176,8 @@ static void write_container(struct jw *w, const struct container *c, int running
 	jw_key_string(w, "release", c->release);
 	jw_key_int(w, "created", c->created);
 	jw_key_bool(w, "own_home", c->own_home);
+	jw_key_string(w, "microphone", *c->microphone ? c->microphone : MICROPHONE_DEFAULT);
+	jw_key_bool(w, "systemd", c->use_systemd);
 	jw_key_string(w, "user", c->user);
 	jw_key_string(w, "state", running ? "running" : "stopped");
 	jw_end_object(w);
@@ -189,9 +194,30 @@ static void send_container(const struct request *q, const struct container *c)
 
 /* ---- starting and stopping ------------------------------------------------------------- */
 
+/* systemd as the container's init (README, "systemd"): its group is delegated to the container's root, and the
+ * processes the daemon starts in it go to a group of their own, as cgroup v2 keeps processes out of a group whose
+ * controllers its children use. */
+static void prepare_systemd_cgroup(const char *dir, unsigned id_base)
+{
+	char session[PATH_MAX];
+	snprintf(session, sizeof session, "%s/" SESSION_SUBGROUP, dir);
+	if (mkdir(session, 0755) && errno != EEXIST)
+		fprintf(stderr, "pc-containerd: %s: no session group\n", dir);
+	if (delegate_cgroup(dir, id_base) | delegate_cgroup(session, id_base))
+		fprintf(stderr, "pc-containerd: %s: the group is not delegated\n", dir);
+}
+
+/* The group the daemon's processes of a container join: its own, or the session group under systemd. */
+static void build_exec_cgroup_path(const struct request *q, const struct container *c, char *out, size_t cap)
+{
+	char dir[PATH_MAX];
+	build_cgroup_path(q, c->name, dir, sizeof dir);
+	snprintf(out, cap, "%s%s", dir, c->use_systemd ? "/" SESSION_SUBGROUP : "");
+}
+
 /* Memory and pids accounting for the containers' groups; Android may have enabled some already. The limits go on the
  * group of all containers (what they use together) and on this one (README, "Memory"). */
-static void prepare_cgroup(const struct request *q, const char *dir)
+static void prepare_cgroup(const struct request *q, const struct container *c, const char *dir)
 {
 	char parent[PATH_MAX], control[PATH_MAX];
 	snprintf(parent, sizeof parent, "%s/pc-containers", q->s->env->cgroup_root);
@@ -215,6 +241,8 @@ static void prepare_cgroup(const struct request *q, const char *dir)
 		return;
 	apply_memory_limits(parent, q->s->env->proc);
 	apply_memory_limits(dir, q->s->env->proc);
+	if (c->use_systemd)
+		prepare_systemd_cgroup(dir, c->id_base);
 }
 
 /* /data/misc/pc-wayland/<user>: owned by that user's system uid (the compositor connects as it and puts
@@ -301,31 +329,32 @@ static const char *start_container(struct request *q, const struct container *c,
 	int count = build_mount_plan(&in, plan, MOUNT_STEPS_MAX), pid = 0;
 	build_cgroup_path(q, c->name, cgroup_dir, sizeof cgroup_dir);
 	build_container_path(&q->st, q->user, c->name, "rootfs", rootfs, sizeof rootfs);
-	prepare_cgroup(q, cgroup_dir);
+	prepare_cgroup(q, c, cgroup_dir);
 	/* Before the session: PipeWire's modules need the pipes at their first load. The user's folder is there
 	 * since the client (a system app) connected; prepare_wayland_dir then puts it right. */
 	if (make_audio_fifos(q->s->ops, env->wayland_root, q->user, c->name, q->user * AID_USER_OFFSET + AID_SYSTEM))
 		fprintf(stderr, "pc-containerd: %s: no sound pipes\n", c->name);
 	prepare_wayland_dir(q->s, q->user);
 	open_container_dirs(&q->st, q->user, c->name); /* containers made before the folders were 0711 */
-	struct start_spec spec = { c->name, rootfs, cgroup_dir, c->user, c->id_base, read_storage_uid(q), plan, count, resolv, c->own_home };
+	struct start_spec spec = { c->name, rootfs, cgroup_dir, c->user, c->id_base, read_storage_uid(q), plan, count, resolv, c->own_home,
+				   c->use_systemd };
 	if (count < 0 || q->s->ops->start_init(env, &spec, &pid)) {
-		rmdir(cgroup_dir);
+		remove_group_tree(cgroup_dir);
 		return "start_failed";
 	}
 	sync_media(env, q->s->ops, pid, c->id_base);
+	struct session_target fresh = { .env = env, .ops = q->s->ops, .root_fd = open_rootfs(q, c) };
+	if (fresh.root_fd >= 0) {
+		clear_update_state(&fresh);
+		close(fresh.root_fd);
+	}
 	struct pc_features features;
 	read_user_features(env, q->user, &features);
 	sync_host_devices(env, q->s->ops, pid, c->id_base, &features);
 	return NULL;
 }
 
-static int is_cgroup_empty(const char *dir)
-{
-	char path[PATH_MAX + 32], text[64];
-	snprintf(path, sizeof path, "%s/cgroup.procs", dir);
-	return read_text_file(path, text, sizeof text) || !*text;
-}
+static int is_cgroup_empty(const char *dir) { return is_group_empty(dir); }
 
 static int wait_until_empty(const struct request *q, const char *dir, int steps)
 {
@@ -352,7 +381,7 @@ static void kill_group(const struct request *q, const char *dir, int init)
 
 static void remove_cgroup(const struct request *q, const char *dir)
 {
-	for (int i = 0; i < KILL_WAIT_STEPS && rmdir(dir) && errno == EBUSY; i++)
+	for (int i = 0; i < KILL_WAIT_STEPS && remove_group_tree(dir) && errno == EBUSY; i++)
 		q->s->ops->sleep_ms(STEP_MS);
 }
 
@@ -362,7 +391,8 @@ static void stop_container(struct request *q, const struct container *c)
 	build_cgroup_path(q, c->name, dir, sizeof dir);
 	int init = find_init_pid(dir, q->s->env->proc);
 	if (init > 0) {
-		q->s->ops->send_signal(init, SIGTERM);
+		/* systemd takes SIGTERM as "re-execute yourself"; it halts on SIGRTMIN+3, as in every container manager. */
+		q->s->ops->send_signal(init, c->use_systemd ? SYSTEMD_HALT_SIGNAL : SIGTERM);
 		wait_for_init(q, dir);
 	}
 	init = find_init_pid(dir, q->s->env->proc);
@@ -695,6 +725,27 @@ static const char *handle_rename(struct request *q)
 	return NULL;
 }
 
+/* The person's choices for one container (PROTOCOL.md, container_options): the microphone ("ask", "allow", "deny"),
+ * which the compositor reads from list, and systemd as the init, from the next start. */
+static const char *handle_container_options(struct request *q)
+{
+	struct container c;
+	const char *error = find_named(q, "name", &c);
+	const struct json *systemd = json_find(q->j, "systemd");
+	const char *microphone = json_string(q->j, "microphone");
+	if (error)
+		return error;
+	if ((json_find(q->j, "microphone") && !is_microphone_choice(microphone)) || (systemd && systemd->type != JSON_BOOL))
+		return fail(q, "bad_request", "microphone is ask, allow or deny, systemd true or false");
+	if (microphone)
+		snprintf(c.microphone, sizeof c.microphone, "%s", microphone);
+	c.use_systemd = systemd ? systemd->boolean : c.use_systemd;
+	if ((microphone || systemd) && save_container(&q->st, q->user, &c))
+		return "io";
+	send_container(q, &c);
+	return NULL;
+}
+
 /* ---- exec ------------------------------------------------------------------------------- */
 
 struct exec_request {
@@ -872,9 +923,9 @@ static int build_session_target(struct request *q, const struct container *c, st
 	read_exec_settings(q, c, &x);
 	struct env_input in = { x.account, x.uid, x.home, x.shell, 0, x.lang, x.settings.cursor_size, x.storage };
 	int root = open_rootfs(q, c);
-	build_cgroup_path(q, c->name, cgroup_dir, sizeof cgroup_dir);
+	build_exec_cgroup_path(q, c, cgroup_dir, sizeof cgroup_dir);
 	*t = (struct session_target){ q->s->env, q->s->ops, root, cgroup_dir, find_running_init(q, c->name), c->id_base, x.env.vars, x.home,
-				      c->name, &x.settings, c->distro };
+				      c->name, &x.settings, c->distro, c->use_systemd };
 	return root >= 0 && t->init_pid > 0 && !build_exec_env(&x.env, &in, NULL, NULL, 0);
 }
 
@@ -907,14 +958,143 @@ static void start_user_session(struct request *q, const struct container *c, int
 		close(t.root_fd);
 }
 
-static void send_exec_reply(const struct request *q, int pid, int pty)
+static void send_exec_reply(const struct request *q, int pid, int pty, const char *launch)
 {
 	struct jw w;
 	begin_reply(q, &w);
 	jw_key_int(&w, "pid", pid);
 	if (pty >= 0)
 		jw_key_bool(&w, "fd", 1);
+	if (launch)
+		jw_key_string(&w, "launch", launch);
 	send_reply(q, &w, pty);
+}
+
+/* ---- launches (README, "Launches") ------------------------------------------------------- */
+
+#define LAUNCHES_DIR "launches"
+#define LAUNCH_ID_MAX 48
+#define LAUNCH_KEEP_SECONDS 3600
+#define LAUNCH_WAIT_MAX_MS 10000
+#define LAUNCH_RECORD_MAX 16384
+#define LAUNCH_EXIT_WAIT_MS 120000
+
+static void build_launches_path(const struct request *q, char *out, size_t cap)
+{
+	snprintf(out, cap, "%s/%u/" LAUNCHES_DIR, q->s->env->data_root, q->user);
+}
+
+/* Records older than an hour go: nobody asks about a launch that long after it. */
+static void remove_old_launches(const char *dir)
+{
+	time_t now = time(NULL);
+	DIR *d = opendir(dir);
+	int dir_fd = d ? dirfd(d) : -1;
+	for (struct dirent *e; d && (e = readdir(d));) {
+		struct stat st;
+		if (e->d_name[0] != 'L' || fstatat(dir_fd, e->d_name, &st, AT_SYMLINK_NOFOLLOW) || now - st.st_mtime < LAUNCH_KEEP_SECONDS)
+			continue;
+		unlinkat(dir_fd, e->d_name, 0);
+	}
+	if (d)
+		closedir(d);
+}
+
+/* A new, empty record (the launch runs while it is empty), root's alone; its fd, or -1. */
+static int create_launch_record(const struct request *q, char *id, size_t cap)
+{
+	static unsigned counter;
+	char dir[PATH_MAX];
+	build_launches_path(q, dir, sizeof dir);
+	if (make_dirs(dir, 0700))
+		return -1;
+	remove_old_launches(dir);
+	int dfd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	snprintf(id, cap, "L%lld-%d-%u", (long long)time(NULL), (int)getpid(), counter++);
+	int fd = dfd >= 0 ? openat(dfd, id, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600) : -1;
+	if (dfd >= 0)
+		close(dfd);
+	return fd;
+}
+
+static int is_launch_id(const char *id)
+{
+	size_t len = id ? strlen(id) : 0;
+	return len > 1 && len < LAUNCH_ID_MAX && id[0] == 'L' && strspn(id + 1, "0123456789-") == len - 1;
+}
+
+/* The record of a launch (empty while it runs), waiting up to wait_ms for the supervisor to write it; NULL while it
+ * runs. The caller frees it. */
+static struct json *wait_for_launch_record(const struct request *q, const char *path, long long wait_ms)
+{
+	static char text[LAUNCH_RECORD_MAX];
+	/* The supervisor writes the newline after the object: a record without it is still being written. */
+	int is_done = 0;
+	for (long long waited = 0; !(is_done = !read_text_file(path, text, sizeof text) && strchr(text, '\n')) && waited < wait_ms;
+	     waited += STEP_MS)
+		q->s->ops->sleep_ms(STEP_MS);
+	return is_done ? json_parse(text) : NULL;
+}
+
+static void write_launch_end(struct jw *w, const struct json *record)
+{
+	long long n = 0;
+	jw_key_int(w, "status", json_int(record, "status", &n) ? -1 : n);
+	jw_key_int(w, "signal", json_int(record, "signal", &n) ? 0 : n);
+	jw_key_int(w, "elapsed_ms", json_int(record, "elapsed_ms", &n) ? 0 : n);
+	jw_key_string(w, "stderr", json_string(record, "stderr") ? json_string(record, "stderr") : "");
+}
+
+static void build_launch_path(const struct request *q, const char *id, char *out, size_t cap)
+{
+	char dir[PATH_MAX];
+	build_launches_path(q, dir, sizeof dir);
+	snprintf(out, cap, "%s/%.47s", dir, id);
+}
+
+/* How a followed launch is doing: running while its record is empty, else the record the supervisor wrote. With
+ * wait_ms the answer waits up to that long for the end. */
+static const char *handle_launch_status(struct request *q)
+{
+	char path[PATH_MAX + LAUNCH_ID_MAX];
+	const char *id = json_string(q->j, "launch");
+	long long wait_ms = 0;
+	if (!is_launch_id(id) || (json_find(q->j, "wait_ms") && (json_int(q->j, "wait_ms", &wait_ms) || wait_ms < 0)))
+		return fail(q, "bad_request", "launch is the id exec gave, wait_ms a number of milliseconds");
+	wait_ms = wait_ms > LAUNCH_WAIT_MAX_MS ? LAUNCH_WAIT_MAX_MS : wait_ms;
+	build_launch_path(q, id, path, sizeof path);
+	if (access(path, F_OK))
+		return "not_found";
+	struct json *record = wait_for_launch_record(q, path, wait_ms);
+	struct jw w;
+	begin_reply(q, &w);
+	jw_key_string(&w, "state", record ? "exited" : "running");
+	if (record)
+		write_launch_end(&w, record);
+	json_free(record);
+	send_reply(q, &w, -1);
+	return NULL;
+}
+
+/* After the reply to a followed exec, on the same connection: {"id":N,"event":"exit","pid":...} when the command
+ * ends within LAUNCH_EXIT_WAIT_MS (an app that dies while it opens). An app still running then gets no event; ask
+ * launch_status later. */
+static void send_exit_event(const struct request *q, const char *id, int pid)
+{
+	char path[PATH_MAX + LAUNCH_ID_MAX];
+	build_launch_path(q, id, path, sizeof path);
+	struct json *record = wait_for_launch_record(q, path, LAUNCH_EXIT_WAIT_MS);
+	if (!record)
+		return;
+	struct jw w;
+	jw_init(&w);
+	jw_begin_object(&w);
+	jw_key_int(&w, "id", q->id);
+	jw_key_string(&w, "event", "exit");
+	jw_key_int(&w, "pid", pid);
+	write_launch_end(&w, record);
+	send_reply(q, &w, -1);
+	json_free(record);
 }
 
 /* Why the sound and graphics script failed (basepkgs.h), as the error code of provision; anything else is
@@ -1039,14 +1219,23 @@ static const char *handle_exec(struct request *q)
 	if (error)
 		return error;
 	start_user_session(q, &c, is_new);
-	build_cgroup_path(q, c.name, cgroup_dir, sizeof cgroup_dir);
+	build_exec_cgroup_path(q, &c, cgroup_dir, sizeof cgroup_dir);
+	char launch[LAUNCH_ID_MAX] = "";
+	int is_tracked = json_bool(q->j, "track", 0) && !x.use_pty && !q->s->env->is_rootless;
+	int track_fd = is_tracked ? create_launch_record(q, launch, sizeof launch) : -1;
 	struct exec_spec spec = { find_running_init(q, c.name), cgroup_dir, x.argv, x.env.vars, x.cwd, x.uid, x.uid,
-				  x.use_pty, x.rows, x.cols, c.id_base, q->s->env->is_rootless };
+				  x.use_pty, x.rows, x.cols, c.id_base, q->s->env->is_rootless, track_fd >= 0, track_fd };
 	if (spec.init_pid < 0)
-		return "start_failed";
-	if (q->s->ops->exec_in(q->s->env, &spec, &pty, &pid, q->message, sizeof q->message))
-		return "exec_failed";
-	send_exec_reply(q, pid, pty);
+		error = "start_failed";
+	else if (q->s->ops->exec_in(q->s->env, &spec, &pty, &pid, q->message, sizeof q->message))
+		error = "exec_failed";
+	if (track_fd >= 0)
+		close(track_fd);
+	if (error)
+		return error;
+	send_exec_reply(q, pid, pty, track_fd >= 0 ? launch : NULL);
+	if (track_fd >= 0)
+		send_exit_event(q, launch, pid);
 	return NULL;
 }
 
@@ -1118,7 +1307,7 @@ static const char *handle_android_shell(struct request *q)
 		return fail(q, "bad_request", "rows and cols go from 1 to 1000");
 	if (q->s->ops->android_shell(q->s->env, q->user, rows, cols, &pty, &pid, q->message, sizeof q->message))
 		return "exec_failed";
-	send_exec_reply(q, pid, pty);
+	send_exec_reply(q, pid, pty, NULL);
 	return NULL;
 }
 
@@ -1203,6 +1392,7 @@ static void write_app_details(struct jw *w, const struct desktop_app *a)
 	jw_key_string_or_null(w, "startup_wm_class", empty_as_null(a->startup_wm_class));
 	jw_key_string_or_null(w, "path", empty_as_null(a->path));
 	jw_key_bool(w, "no_display", a->no_display);
+	jw_key_bool(w, "multi_window", a->multi_window);
 	jw_key_string(w, "file", a->file);
 	jw_key_string(w, "source", a->source ? a->source : "system");
 	jw_key_string_or_null(w, "flatpak", empty_as_null(a->flatpak));
@@ -1938,6 +2128,103 @@ static const char *handle_features(struct request *q)
 	return NULL;
 }
 
+/* ---- updates (README, "Updates") --------------------------------------------------------- */
+
+#define UPDATES_TEXT_MAX 512
+
+/* One of the scripts' results (basepkgs.h, UPDATES_DIR), parsed; NULL when there is none yet. */
+static struct json *read_updates_file(int root, const char *leaf)
+{
+	char rel[128], text[UPDATES_TEXT_MAX] = "";
+	snprintf(rel, sizeof rel, UPDATES_DIR "/%s", leaf);
+	int fd = root >= 0 ? open_in_root(root, rel, O_RDONLY | O_NONBLOCK | O_NOFOLLOW, 0) : -1;
+	struct stat st;
+	ssize_t n = fd >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) ? read(fd, text, sizeof text - 1) : -1;
+	if (fd >= 0)
+		close(fd);
+	text[n > 0 ? n : 0] = 0;
+	return *text ? json_parse(text) : NULL;
+}
+
+static void write_count(struct jw *w, const char *key, const struct json *from, const char *member)
+{
+	long long n = -1;
+	if (from && !json_int(from, member, &n))
+		jw_key_int(w, key, n);
+	else
+		jw_key_null(w, key);
+}
+
+static int is_run_failed(const struct json *from)
+{
+	const struct json *m = from ? json_find(from, "failed") : NULL;
+	return m && m->type == JSON_NUMBER && m->integer;
+}
+
+static void send_updates(struct request *q, const struct container *c, int is_running)
+{
+	char state[16] = "";
+	int root = open_rootfs(q, c);
+	struct json *packages = read_updates_file(root, "packages.json"), *flatpak = read_updates_file(root, "flatpak.json");
+	int fd = root >= 0 ? open_in_root(root, UPDATES_DIR "/state", O_RDONLY | O_NONBLOCK | O_NOFOLLOW, 0) : -1;
+	ssize_t n = fd >= 0 ? read(fd, state, sizeof state - 1) : -1;
+	state[n > 0 ? n : 0] = 0;
+	state[strcspn(state, "\n")] = 0;
+	if (fd >= 0)
+		close(fd);
+	struct jw w;
+	begin_reply(q, &w);
+	jw_key_string(&w, "state", !is_running ? "stopped" : !strcmp(state, "checking") || !strcmp(state, "upgrading") ? state : "idle");
+	write_count(&w, "packages", packages, "packages");
+	write_count(&w, "system_flatpaks", packages, "system_flatpaks");
+	write_count(&w, "flatpaks", flatpak, "flatpaks");
+	write_count(&w, "checked", packages, "checked");
+	jw_key_bool(&w, "failed", is_run_failed(packages) || is_run_failed(flatpak));
+	send_reply(q, &w, -1);
+	json_free(packages);
+	json_free(flatpak);
+	if (root >= 0)
+		close(root);
+}
+
+/* What the last check found, and with check true a new check in the background (a running container only: a check
+ * never starts one). */
+static const char *handle_updates(struct request *q)
+{
+	struct container c;
+	struct session_target t = { .root_fd = -1 };
+	const char *error = find_named(q, "name", &c);
+	if (error)
+		return error;
+	int is_running = find_running_init(q, c.name) > 0;
+	if (json_bool(q->j, "check", 0) && is_running && build_session_target(q, &c, &t))
+		run_updates(&t, 0);
+	if (t.root_fd >= 0)
+		close(t.root_fd);
+	send_updates(q, &c, is_running);
+	return NULL;
+}
+
+/* Upgrades the container's packages and Flatpak apps in the background, starting it when it is stopped. */
+static const char *handle_upgrade(struct request *q)
+{
+	struct container c;
+	struct session_target t = { .root_fd = -1 };
+	const char *error = find_named(q, "name", &c);
+	if (!error && find_running_init(q, c.name) < 0)
+		error = start_container(q, &c, NULL);
+	if (error)
+		return error;
+	int is_built = build_session_target(q, &c, &t);
+	int failed = !is_built || run_updates(&t, 1);
+	if (t.root_fd >= 0)
+		close(t.root_fd);
+	if (failed)
+		return fail(q, "unsupported", "this container's distribution has no package manager the daemon knows");
+	send_state(q, "upgrading");
+	return NULL;
+}
+
 /* ---- dispatch --------------------------------------------------------------------------- */
 
 static const struct {
@@ -1947,7 +2234,8 @@ static const struct {
 	{ "version", handle_version }, { "list", handle_list },	    { "create", handle_create }, { "start", handle_start },
 	{ "provision", handle_provision }, { "stop", handle_stop },       { "delete", handle_delete }, { "rename", handle_rename }, { "exec", handle_exec },
 	{ "resize", handle_resize },   { "apps", handle_apps },	    { "icon", handle_icon },	 { "stats", handle_stats },
-	{ "android_shell", handle_android_shell }, { "settings", handle_settings }, { "features", handle_features }, { "network", handle_network },
+	{ "android_shell", handle_android_shell }, { "launch_status", handle_launch_status },
+	{ "container_options", handle_container_options }, { "updates", handle_updates }, { "upgrade", handle_upgrade }, { "settings", handle_settings }, { "features", handle_features }, { "network", handle_network },
 	{ "export", handle_export }, { "import", handle_import }, { "kill", handle_kill }, { "base_logs", handle_base_logs },
 	{ "usb_list", handle_usb_list },	   { "usb_share", handle_usb_share },	  { "usb_unshare", handle_usb_unshare },
 	{ "disk_list", handle_disk_list },     { "disk_share", handle_disk_share },	  { "disk_unshare", handle_disk_unshare },

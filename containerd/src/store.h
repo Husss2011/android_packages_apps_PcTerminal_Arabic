@@ -10,7 +10,16 @@ struct container {
 	long long created;
 	unsigned id_base;
 	int own_home; /* /home/<user> is the container's own folder, not Android's storage (README, "Own home") */
+	/* The person's choices for this container (container_options, PROTOCOL.md): */
+	char microphone[8]; /* "allow" (the default), "ask" or "deny": the compositor's microphone for its apps */
+	int use_systemd;    /* systemd is the container's init (README, "systemd"); off by default */
 };
+
+#define MICROPHONE_ASK "ask"
+/* Linux gets the microphone as Android's apps do (owner, 2026-12-29); the person can ask or deny per container. */
+#define MICROPHONE_DEFAULT "allow"
+/* "ask", "allow" or "deny". */
+int is_microphone_choice(const char *s);
 
 struct store {
 	const char *data_root; /* /data/linux */

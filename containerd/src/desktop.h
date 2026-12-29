@@ -31,6 +31,7 @@ struct desktop_app {
 	char icon[256];
 	char categories[512];
 	int terminal;
+	int multi_window; /* SingleMainWindow=false: a second launch opens a second window (protocol "multi_window") */
 	struct app_argv argv;
 	char icon_path[512];     /* inside the container; "" when none */
 	const char *icon_format; /* "png", "svg", "xpm" or NULL */

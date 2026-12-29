@@ -18,6 +18,34 @@ data class Container(
     val state: ContainerState,
     /** /home/<user> is the container's own folder; Android's files are in /mnt/android (README, "Own home"). */
     val isOwnHome: Boolean = false,
+    /** Whether its apps get the microphone (README, "Microphone"). */
+    val microphone: MicrophoneChoice = MicrophoneChoice.ALLOW,
+    /** systemd is its init, from the next start (README, "systemd"). */
+    val isSystemd: Boolean = false,
+)
+
+/** The container_options values of the microphone: always allowed (the default), asked the first time, or never. */
+enum class MicrophoneChoice(val code: String) {
+    ASK("ask"),
+    ALLOW("allow"),
+    DENY("deny");
+
+    companion object {
+        fun fromCode(code: Any?): MicrophoneChoice = values().firstOrNull { it.code == code } ?: ALLOW
+    }
+}
+
+/** A launch exec followed ("track"): running, or how it ended with the end of its stderr (README, "Launches"). */
+data class LaunchStatus(val isRunning: Boolean, val status: Int = 0, val signal: Int = 0, val elapsedMs: Long = 0, val stderr: String = "")
+
+/** What the last update check of a container found (README, "Updates"); a count is null when it is not known. */
+data class UpdateStatus(
+    val state: String,
+    val packages: Long?,
+    val systemFlatpaks: Long?,
+    val flatpaks: Long?,
+    val checked: Long?,
+    val isFailed: Boolean,
 )
 
 data class ContainerStats(

@@ -122,4 +122,10 @@
     <string name="install_note_ubuntu">Firefox, Chromium и Thunderbird из apt в Ubuntu здесь не работают. Установите их из Flathub через Flatpak.</string>
     <string name="setting_osc52_read">Программы могут читать буфер обмена</string>
     <string name="setting_osc52_read_hint">Программы в терминале, в том числе по SSH, смогут читать скопированное.</string>
+    <string name="option_systemd">Запускать с systemd</string>
+    <string name="option_systemd_hint">Службы вроде Docker, PostgreSQL и sshd запускаются сами. Действует со следующего запуска.</string>
+    <string name="option_microphone">Микрофон для приложений Linux</string>
+    <string name="microphone_ask">Спрашивать</string>
+    <string name="microphone_allow">Разрешить</string>
+    <string name="microphone_deny">Запретить</string>
 </resources>

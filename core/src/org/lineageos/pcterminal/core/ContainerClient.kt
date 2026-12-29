@@ -111,6 +111,40 @@ class ContainerClient<F>(private val transport: Transport<F>) {
 
     fun delete(name: String): DaemonResult<Unit> = request(mapOf("cmd" to "delete", "name" to name)) { }
 
+    /** The person's choices for one container; only the members that are not null change. */
+    fun setContainerOptions(name: String, microphone: MicrophoneChoice? = null, isSystemd: Boolean? = null): DaemonResult<Container> {
+        val members = listOfNotNull(microphone?.let { "microphone" to it.code }, isSystemd?.let { "systemd" to it }).toMap()
+        return request(mapOf("cmd" to "container_options", "name" to name) + members) { reply -> reply.containerOf() }
+    }
+
+    /** How a launch that exec followed is doing, waiting up to [waitMs] for its end. */
+    fun launchStatus(launch: String, waitMs: Long = 0): DaemonResult<LaunchStatus> =
+        request(mapOf("cmd" to "launch_status", "launch" to launch, "wait_ms" to waitMs)) { reply ->
+            LaunchStatus(
+                reply["state"] == "running",
+                reply.long("status")?.toInt() ?: 0,
+                reply.long("signal")?.toInt() ?: 0,
+                reply.long("elapsed_ms") ?: 0,
+                reply["stderr"] as? String ?: "",
+            )
+        }
+
+    /** The last update check of [name]; with [check] a new one starts in the background when it runs. */
+    fun updates(name: String, check: Boolean = false): DaemonResult<UpdateStatus> =
+        request(mapOf("cmd" to "updates", "name" to name, "check" to check)) { reply ->
+            UpdateStatus(
+                reply["state"] as? String ?: "idle",
+                reply.long("packages"),
+                reply.long("system_flatpaks"),
+                reply.long("flatpaks"),
+                reply.long("checked"),
+                reply["failed"] == true,
+            )
+        }
+
+    /** Upgrades the packages and Flatpak apps of [name] in the background; [updates] shows the progress. */
+    fun upgrade(name: String): DaemonResult<Unit> = request(mapOf("cmd" to "upgrade", "name" to name)) { }
+
     fun rename(name: String, newName: String): DaemonResult<Container> =
         request(mapOf("cmd" to "rename", "name" to name, "new_name" to newName)) { reply -> reply.containerOf() }
 
@@ -211,6 +245,8 @@ private fun Map<*, *>.toContainer(): Container? {
         this["user"] as? String ?: "",
         ContainerState.fromCode(this["state"]),
         this["own_home"] == true,
+        MicrophoneChoice.fromCode(this["microphone"]),
+        this["systemd"] == true,
     )
 }
 

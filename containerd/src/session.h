@@ -24,6 +24,7 @@ struct session_target {
 	const char *name;       /* the container's name: its sound pipes (audio.h) */
 	const struct pc_settings *settings; /* Android's (settings.h), or NULL */
 	const char *distro;     /* the container's distribution (basepkgs.h), or NULL */
+	int is_systemd;         /* systemd is the container's init: it starts the distro's system bus */
 };
 
 /* The number of pieces started. Missing programs and failed starts are skipped, never an error. */
@@ -43,3 +44,8 @@ void apply_settings(const struct session_target *t);
 int install_base_packages(const struct session_target *t);
 /* Marks a new container: its next starts retry the install until it works (basepkgs.h, BASE_TODO). */
 void mark_base_packages(const struct session_target *t);
+/* Checks (or, with is_upgrade, applies) the updates of the container's packages and Flatpak apps in the background
+ * (basepkgs.h, UPDATES_DIR); 0 when the scripts were started. */
+int run_updates(const struct session_target *t, int is_upgrade);
+/* A start forgets the state a run that the last stop cut left behind. */
+void clear_update_state(const struct session_target *t);

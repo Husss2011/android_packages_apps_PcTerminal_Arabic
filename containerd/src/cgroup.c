@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "cgroup.h"
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <ftw.h>
 #include <limits.h>
@@ -127,15 +128,77 @@ static int read_procs(const char *cgroup_dir, char *text, size_t cap)
 	return read_text_file(path, text, cap);
 }
 
-int find_init_pid(const char *cgroup_dir, const char *proc)
+/* The groups right below dir, each as a path, until visit returns non-zero (which is returned). */
+static int visit_subgroups(const char *dir, int depth, int (*visit)(const char *dir, int depth, void *ctx), void *ctx)
+{
+	char path[PATH_MAX];
+	int found = 0;
+	DIR *d = depth < SUBGROUP_DEPTH_MAX ? opendir(dir) : NULL;
+	for (struct dirent *e; d && !found && (e = readdir(d));) {
+		if (e->d_type != DT_DIR || e->d_name[0] == '.')
+			continue;
+		snprintf(path, sizeof path, "%s/%.200s", dir, e->d_name);
+		found = visit(path, depth + 1, ctx);
+	}
+	if (d)
+		closedir(d);
+	return found;
+}
+
+static int find_init_in(const char *dir, int depth, void *ctx)
 {
 	static char text[PROCS_MAX];
-	if (read_procs(cgroup_dir, text, sizeof text))
-		return -1;
+	const char *proc = ctx;
+	if (read_procs(dir, text, sizeof text))
+		return 0;
 	for (char *save = NULL, *tok = strtok_r(text, "\n", &save); tok; tok = strtok_r(NULL, "\n", &save))
 		if (find_ns_pid(proc, atoi(tok)) == 1)
 			return atoi(tok);
-	return -1;
+	return visit_subgroups(dir, depth, find_init_in, ctx);
+}
+
+int find_init_pid(const char *cgroup_dir, const char *proc)
+{
+	int pid = find_init_in(cgroup_dir, 0, (void *)proc);
+	return pid > 0 ? pid : -1;
+}
+
+int delegate_cgroup(const char *cgroup_dir, unsigned id_base)
+{
+	static const char *const FILES[] = { "", "/cgroup.procs", "/cgroup.subtree_control", "/cgroup.threads" };
+	char path[PATH_MAX];
+	int failed = 0;
+	for (size_t i = 0; i < sizeof FILES / sizeof *FILES; i++) {
+		snprintf(path, sizeof path, "%s%s", cgroup_dir, FILES[i]);
+		failed |= chown(path, id_base, id_base);
+	}
+	return failed ? -1 : 0;
+}
+
+static int remove_subgroup(const char *dir, int depth, void *ctx)
+{
+	(void)ctx;
+	visit_subgroups(dir, depth, remove_subgroup, NULL);
+	rmdir(dir);
+	return 0;
+}
+
+int remove_group_tree(const char *cgroup_dir)
+{
+	visit_subgroups(cgroup_dir, 0, remove_subgroup, NULL);
+	return rmdir(cgroup_dir);
+}
+
+int is_group_empty(const char *cgroup_dir)
+{
+	char path[PATH_MAX], text[256];
+	snprintf(path, sizeof path, "%s/cgroup.events", cgroup_dir);
+	if (!read_text_file(path, text, sizeof text)) {
+		const char *populated = strstr(text, "populated ");
+		return populated && populated[10] == '0';
+	}
+	snprintf(path, sizeof path, "%s/cgroup.procs", cgroup_dir);
+	return read_text_file(path, text, sizeof text) || !*text;
 }
 
 /* argv[0]'s base name of a process; "" when it ended or has none (a kernel thread). */
@@ -150,24 +213,40 @@ static void read_program(const char *proc, const char *pid, char *out, size_t ca
 	snprintf(out, cap, "%s", slash ? slash + 1 : cmdline);
 }
 
-int list_group_programs(const char *cgroup_dir, const char *proc, char *out, size_t cap)
+struct program_list {
+	const char *proc;
+	char *out;
+	size_t cap, used;
+	int count;
+};
+
+static int add_group_programs(const char *dir, int depth, void *ctx)
 {
 	static char text[PROCS_MAX];
 	char name[NAME_MAX + 1];
-	size_t used = 0;
-	int count = 0;
+	struct program_list *l = ctx;
+	if (read_procs(dir, text, sizeof text))
+		return 0;
+	for (char *save = NULL, *tok = strtok_r(text, "\n", &save); tok; tok = strtok_r(NULL, "\n", &save)) {
+		read_program(l->proc, tok, name, sizeof name);
+		size_t len = strlen(name);
+		if (!len || l->used + len + 2 > l->cap)
+			continue;
+		l->used += (size_t)snprintf(l->out + l->used, l->cap - l->used, "%s\n", name);
+		l->count++;
+	}
+	return visit_subgroups(dir, depth, add_group_programs, ctx);
+}
+
+int list_group_programs(const char *cgroup_dir, const char *proc, char *out, size_t cap)
+{
+	static char text[PROCS_MAX];
+	struct program_list l = { proc, out, cap, 0, 0 };
 	if (read_procs(cgroup_dir, text, sizeof text) || !cap)
 		return -1;
 	*out = 0;
-	for (char *save = NULL, *tok = strtok_r(text, "\n", &save); tok; tok = strtok_r(NULL, "\n", &save)) {
-		read_program(proc, tok, name, sizeof name);
-		size_t len = strlen(name);
-		if (!len || used + len + 2 > cap)
-			continue;
-		used += (size_t)snprintf(out + used, cap - used, "%s\n", name);
-		count++;
-	}
-	return count;
+	add_group_programs(cgroup_dir, 0, &l);
+	return l.count;
 }
 
 static int read_number_file(const char *dir, const char *leaf, unsigned long long *out)

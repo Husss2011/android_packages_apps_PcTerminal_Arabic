@@ -162,13 +162,17 @@ Host trials (`--rootless`) map only container root, so they start no session.
 
 | Piece | Started as | Needs (Fedora / Debian, Ubuntu / Arch) |
 | --- | --- | --- |
-| system bus (as root) | `/run/pc-x11/bin/pc-system-bus --config-file=/run/pc-x11/share/dbus-1/system.conf --nopidfile --nofork`, on `/run/dbus/system_bus_socket` | nothing: the X11 bundle |
+| system bus (as root) | `/run/pc-x11/bin/pc-system-bus --config-file=/run/pc-x11/share/dbus-1/system.conf --nopidfile --nofork`, on `/run/dbus/system_bus_socket`; not under systemd when the distro has `dbus.socket` | nothing: the X11 bundle |
 | Flatpak's system repository (as root, once) | `flatpak remotes --system` while `/var/lib/flatpak/repo` is missing | `flatpak` |
 | Flathub for the user (once) | `flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo`, until the user's installation has a remote | `flatpak`, network |
 | session bus | `dbus-daemon --session --address=unix:path=/run/user/1000/bus --nofork` | `dbus-daemon` / `dbus-daemon` / `dbus` |
 | session bus, else | `/run/pc-x11/bin/dbus-daemon --config-file=/run/pc-x11/share/dbus-1/session.conf --address=unix:path=/run/user/1000/bus --nofork` | nothing: the X11 bundle |
 | system tray | `/run/pc-x11/bin/pc-tray`, which shows the apps' tray icons in Android's status bar | nothing: the X11 bundle |
 | notifications | `/run/pc-x11/bin/pc-notifications`, the session bus's `org.freedesktop.Notifications`, which shows the apps' notifications in Android | nothing: the X11 bundle |
+| media players | `/run/pc-x11/bin/pc-mpris`, which shows the session's MPRIS players as Android media sessions (PcWayland) | nothing: the X11 bundle |
+| keyring | `sh -c` with `exec gnome-keyring-daemon --foreground --unlock --components=secrets` and the container's keyring password on stdin (see Keyring) | `gnome-keyring` |
+| CUPS (as root) | `cupsd -f`, after copying the bundle's Android backend and description in (see Printing) | `cups` / `cups-daemon` / `cups` |
+| Android printer (as root, once) | `sh -c` that waits for `lpstat -r`, then `lpadmin -p Android -E -v android:/ -P /etc/cups/pc-android.ppd` and `lpadmin -d Android` | `cups` with the bundle's backend |
 | portal | `/run/pc-x11/bin/pc-portal`, the backend of xdg-desktop-portal: Android's file picker, screenshots, screen sharing, printing, keeping the screen on, Android's look | nothing: the X11 bundle; `xdg-desktop-portal` (a base package, below) for apps to reach it |
 | Android's language (as root, when missing) | `localedef -i <ll_CC> -f UTF-8 <ll_CC>.UTF-8`, when glibc lacks the locale and has its sources | `glibc-locale-source` (rarely installed: else C.UTF-8) / `locales` / `glibc` |
 | Arch's package keyring (as root, once) | `sh -c` with `pacman-key --init && pacman-key --populate`, as root with `HOME=/root` and a private `/etc/pacman.d/gnupg`, until the keyring has `trustdb.gpg` and a public keyring | `pacman-key` (Arch) |
@@ -356,7 +360,8 @@ How it runs:
 
 ### Android's settings
 
-The containers follow the Android user's language, time zone, dark mode, accent color and pointer size. The
+The containers follow the Android user's language, time zone, dark mode, accent color, pointer size, font size, 12 or
+24 hour clock and animations. The
 compositor (PcWayland's `SettingsSync`) sends them with `settings` (PROTOCOL.md) at login and whenever one
 changes (a configuration change, the time zone broadcast, the pointer scale setting); the daemon keeps them in
 `/data/linux/<user>/settings.json` and applies them to the running containers at once and to the others at their
@@ -378,7 +383,13 @@ start (`src/settings.c`, `apply_settings` in `src/session.c`):
   hue; slate for a gray), and `gtk-theme` `Adwaita-dark`/`Adwaita` only when it is one of those two (a theme the
   person chose stays). GTK 4, libadwaita and GTK 3 apps follow at once through dconf; without dconf GSettings keeps
   nothing and this does nothing. Qt apps get `QT_QPA_PLATFORMTHEME=gtk3` (with the distro's Qt GTK 3 platform
-  theme, they follow GTK's theme; without it Qt ignores the variable). KDE's `kdeglobals` is not written.
+  theme, they follow GTK's theme; without it Qt ignores the variable).
+- **Font size, clock, animations.** `text_scale` (Android's font scale in percent), `clock_24h` and `animations` (off
+  with Remove animations or an animator scale of 0) of the `settings` request become `text-scaling-factor`,
+  `clock-format` (`24h`/`12h`) and `enable-animations` in `org.gnome.desktop.interface`; animations also go to KDE's
+  `kdeglobals` (`[KDE] AnimationDurationFactor`, through `kwriteconfig6` or `kwriteconfig5` when the distro has one).
+  PcWayland's `SettingsSync` sends them. New containers get dconf with the base packages (Debian's
+  `dconf-gsettings-backend`), without which GSettings keeps nothing.
 - **Pointer.** `XCURSOR_SIZE` (24 times Android's pointer scale) for later programs, and `cursor-size` in
   GSettings for GTK. The cursor theme stays the distro's.
 - **Fonts.** Android's `/system/fonts` and `/product/fonts` are bound read-only at `/run/pc-fonts/system` and
@@ -652,6 +663,85 @@ now per policy). A rule that netd refuses leaves the containers on the physical 
 `network.json` keeps what was applied together with the boot id, so rules lost at a reboot are added again. The
 switch is `vpn` (`follow` or `bypass`) in the `features` request and a toggle on the Devices page of the app.
 
+### Launches
+
+`exec` with `"track":true` (no pty) is a launch the daemon follows: the compositor sends it for apps opened from the
+launcher, so an app that dies while it opens can be reported. The entering child forks a supervisor inside the
+container's namespaces (`pc-launch`), which forks the command with its stderr on a pipe, keeps the last 4 KiB of it,
+waits for the command and writes `{"state":"exited","status":N,"signal":S,"elapsed_ms":T,"stderr":"..."}` and a
+newline to a record of the host, `/data/linux/<userId>/launches/<id>` (root's, 0600, opened by the daemon before the
+`setns`; records older than an hour are removed at the next launch). The supervisor then reads on and throws away what
+the command's children still write, so none gets SIGPIPE, and ends when they let go. The reply to `exec` carries the
+record's id as `launch`, and on the same connection, when the command ends within 120 s, an event
+`{"id":N,"event":"exit","pid":P,"status":1,"signal":0,"elapsed_ms":800,"stderr":"..."}` follows (`pid` is the
+reply's). The compositor shows "<app> closed while opening" when the event comes before the app's first window
+maps, with the stderr's last line. `launch_status` reads a record later (or waits up to 10 s for it). A tracked
+launch should have a connection of its own: the connection waits for the event. The apps' `apps` entries also say
+`multi_window` (`SingleMainWindow=false` in the desktop file): a second click may open a second copy.
+
+### Updates
+
+`updates` with `"check":true` runs, in a running container and in the background, a check of the distro's packages as
+root (`apt-get update` and a simulated `dist-upgrade`, `dnf list --upgrades`, `checkupdates` on Arch (pacman-contrib:
+a plain `pacman -Sy` would be a partial upgrade), `zypper list-updates`, `apk version -l '<'`, `xbps-install -un`) and of
+Flatpak's system installation, and as the user of the user's own Flatpak installation (`basepkgs.c`,
+`build_updates_script`). Results go to `/var/lib/pc-containerd/updates/packages.json` and `flatpak.json` of the rootfs
+(`state` holds `checking` or `upgrading` while the root script runs; a start forgets it), and every `updates` reply
+reads them: `packages`, `system_flatpaks`, `flatpaks` (null when unknown), `checked` (Unix time) and `failed`.
+`upgrade` applies them (`apt-get dist-upgrade`, `dnf upgrade`, `pacman -Syu`, `zypper update`, `apk upgrade`,
+`xbps-install -u`, `flatpak update` of both installations), starting a stopped container; the log is
+`/var/log/pc-updates.log`. PcWayland decides when to check (once a day for running containers) and shows the
+notification with its Update action. A run while another runs gives up.
+
+### Keyring
+
+New containers get `gnome-keyring` and `libsecret` with the base packages. There is no login whose password PAM could
+hand over, so the session's `keyring` piece runs `gnome-keyring-daemon --foreground --unlock --components=secrets`
+with a password of the container's own on stdin: 32 random bytes in hex, made at the first start in
+`/var/lib/pc-containerd/keyring/secret` of the rootfs (the folder 0700 and the file 0600, the container's user's; it
+goes with the container's backups). `--unlock` makes the login keyring with that password the first time and unlocks
+it at every later start, so VS Code, Chrome, GitHub Desktop and Element find `org.freedesktop.secrets` unlocked, and
+the Secret portal (PcWayland's `capivaos-portals.conf`) uses it too. The secret is as safe as `/data/linux`: Android's
+device key, not the user's credential (see Limits). A person who changes the login keyring's password gets the
+keyring's own prompt again.
+
+### Printing
+
+Apps that print through CUPS (LibreOffice, Qt, GTK without the portal) get a printer named Android. New containers
+get CUPS with the base packages (Debian: `cups-daemon`, `cups-client`). When `cupsd` is in the rootfs, the session's
+`cups` piece runs `cupsd -f` as root (no systemd starts it), after copying PcWayland's backend from the X11 bundle,
+`/run/pc-x11/lib/cups/backend/android` on the host side, to `/usr/lib/cups/backend/android` (0700, the container's
+root's: CUPS refuses a backend root does not own, and the bundle's files show as nobody) and writing
+`/etc/cups/pc-android.ppd`, a description that takes PDF as it is (`cupsFilter2 "application/pdf
+application/vnd.cups-pdf 0 -"`, A4 and Letter). The `cups-queue` piece then waits for `lpstat -r` and runs, once,
+`lpadmin -p Android -E -v android:/ -P /etc/cups/pc-android.ppd` and `lpadmin -d Android`. The backend is
+PcWayland's (contract for it: run with no arguments it prints `direct android "Android" "Android printing"`; run
+as `android job user title copies options [file]` it reads the PDF from the file or stdin and hands it to Android's
+print dialog the way the Print portal does, then exits 0, or 1 when the compositor cannot be reached). Without the
+backend in the bundle, cupsd still runs for the person's own network printers.
+
+### Microphone
+
+`container_options` keeps, per container, `microphone`: `allow` (the default: Linux gets the microphone as Android's
+apps do), `ask` or `deny`, in `config.json`,
+and `list` shows it. The Terminal's manage page sets it; PcWayland's `MicIn` reads it from `list` before it opens
+Android's microphone for that container's `android-mic` source: `ask` shows its question the first time and saves the
+answer with `container_options`, `deny` gives silence.
+
+### systemd
+
+`container_options` with `"systemd":true` (the Terminal's "Start with systemd", off by default) makes systemd the
+container's init from its next start, for services that need `systemctl` (Docker, PostgreSQL, sshd, user services
+started by hand). The daemon gives the container's group to the container's root (`cgroup.procs`,
+`cgroup.subtree_control`, `cgroup.threads` and the folder: systemd's delegation) and makes `pc-session` below it, which
+the processes the daemon starts (shells, `exec`, session pieces) join, since cgroup v2 keeps processes out of a group
+whose controllers its children use. The init does its setup as always, then `execve`s `/usr/lib/systemd/systemd` or
+`/lib/systemd/systemd` as `/sbin/init` with `container=pc-containerd`; a rootfs without systemd keeps pc-init. The
+daemon finds systemd in `init.scope` (it looks in the groups below the container's), `stop` sends it SIGRTMIN+3
+(signal 37, systemd's halt; SIGTERM makes it re-execute itself) and then `cgroup.kill`. The session's bus piece is
+left out when the distro has `dbus.socket`, as systemd starts the distro's own bus. The containers still share
+Android's network, so units that configure the network (networkd, resolved's stub on port 53) fail harmlessly.
+
 ### Backup and restore
 
 Manage containers has **Back up** on each stopped container and **Restore a backup** under the list. Back up opens
@@ -798,7 +888,7 @@ is opened, and its update notifications are off until the person turns them on.
 ## Protocol
 
 [`containerd/PROTOCOL.md`](containerd/PROTOCOL.md) is the contract: one JSON object per line, `version`, `list`,
-`create`, `provision`, `start`, `stop`, `delete`, `rename`, `exec`, `kill`, `android_shell`, `resize`, `apps`, `icon`, `stats`, `base_logs`, `usb_list`,
+`create`, `provision`, `start`, `stop`, `delete`, `rename`, `exec`, `kill`, `android_shell`, `resize`, `apps`, `icon`, `stats`, `base_logs`, `container_options`, `launch_status`, `updates`, `upgrade`, `usb_list`,
 `usb_share`, `usb_unshare`, `disk_list`, `disk_share`, `disk_unshare`, progress events, fds by
 `SCM_RIGHTS`, error codes. Change it only together with `containerd/src/server.c`, `ContainerClient.kt` and this
 README.
@@ -945,7 +1035,10 @@ and `CONFIG_BINFMT_MISC`.
   part of the screen, it stays on the cells, not the text. Mouse reports use X10 or SGR (1006); UTF-8 (1005)
   and urxvt (1015) coordinates are not sent, so X10 stops at column and row 223.
 - `/data/linux` is encrypted with the system's device key, not the user's credential key.
-- The daemon does not track the commands it started: no exit status, no list of sessions.
+- The daemon tracks only launches that ask for it (`track`, see Launches): other commands give no exit status, and
+  there is no list of sessions.
+- **Written without a device run yet**: launches, updates, the keyring and printing pieces, the microphone option and
+  systemd as the init were checked by reading only (no compiler run, by the owner's order before the OTA).
 
 ## License
 

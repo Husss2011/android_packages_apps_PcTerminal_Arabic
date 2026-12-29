@@ -173,7 +173,7 @@ struct entry_keys {
 	char type[32], name[256], exec[1024], icon[256], categories[512], keywords[512], mime_types[8192];
 	char startup_wm_class[128], path[256], try_exec[512], flatpak[128], actions[512];
 	char only_show_in[256], not_show_in[256];
-	char no_display[8], hidden[8], terminal[8], autostart_enabled[8];
+	char no_display[8], hidden[8], terminal[8], autostart_enabled[8], single_main_window[8];
 };
 
 struct action_keys {
@@ -229,6 +229,7 @@ static int find_entry_slot(struct entry_keys *k, const char *key, struct key_slo
 		SLOT("Hidden", 0, k->hidden),
 		SLOT("Terminal", 0, k->terminal),
 		SLOT("X-GNOME-Autostart-enabled", 0, k->autostart_enabled),
+		SLOT("SingleMainWindow", 0, k->single_main_window),
 	};
 	return pick_slot(SLOTS, sizeof SLOTS / sizeof *SLOTS, key, slot);
 }
@@ -410,7 +411,8 @@ int parse_desktop_file(const char *text, const char *locale, struct desktop_app 
 	const struct entry_keys *k = &f->entry;
 	if (!is_shown_application(k))
 		return -1;
-	*app = (struct desktop_app){ .terminal = !strcmp(k->terminal, "true"), .no_display = !strcmp(k->no_display, "true") };
+	*app = (struct desktop_app){ .terminal = !strcmp(k->terminal, "true"), .no_display = !strcmp(k->no_display, "true"),
+				     .multi_window = !strcmp(k->single_main_window, "false") };
 	snprintf(app->name, sizeof app->name, "%s", k->name);
 	snprintf(app->exec, sizeof app->exec, "%s", k->exec);
 	snprintf(app->icon, sizeof app->icon, "%s", k->icon);

@@ -122,4 +122,10 @@
     <string name="install_note_ubuntu">在这里，Ubuntu 中 apt 提供的 Firefox、Chromium 和 Thunderbird 无法使用。请通过 Flatpak 从 Flathub 安装。</string>
     <string name="setting_osc52_read">允许程序读取剪贴板</string>
     <string name="setting_osc52_read_hint">终端中的程序（包括通过 SSH 运行的）可以读取你复制的内容。</string>
+    <string name="option_systemd">使用 systemd 启动</string>
+    <string name="option_systemd_hint">Docker、PostgreSQL 和 sshd 等服务会自动启动。下次启动时生效。</string>
+    <string name="option_microphone">Linux 应用的麦克风</string>
+    <string name="microphone_ask">询问</string>
+    <string name="microphone_allow">允许</string>
+    <string name="microphone_deny">阻止</string>
 </resources>

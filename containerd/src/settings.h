@@ -1,6 +1,6 @@
 /*
  * Android's settings the containers follow (README, "Android's settings"): the language, the time zone, dark
- * mode, the accent color and the pointer size. The compositor sends them with "settings" (PROTOCOL.md) at login
+ * mode, the accent color, the pointer size, the font size, the 12 or 24 hour clock and animations. The compositor sends them with "settings" (PROTOCOL.md) at login
  * and on every change; the daemon keeps them in <data_root>/<user>/settings.json, applies them to every running
  * container at once and to the others when they start. Everything here needs no machine but the rootfs.
  */
@@ -17,6 +17,9 @@ struct pc_settings {
 	int dark;           /* -1 not known, 0 light, 1 dark */
 	char accent[8];     /* "#rrggbb", Android's accent (Monet's system_accent1_500); "" not known */
 	int cursor_size;    /* the pointer's size in px at scale 1; 0 not known */
+	int text_scale;     /* Android's font size in percent (fontScale 1.15 is 115); 0 not known */
+	int clock_24h;      /* -1 not known, 0 12-hour, 1 24-hour */
+	int animations;     /* -1 not known, 0 off (Remove animations, or animator scale 0), 1 on */
 };
 
 void init_settings(struct pc_settings *s);
@@ -39,6 +42,6 @@ void build_lang(int root, const struct pc_settings *s, char *out, size_t cap);
 /* The TZif data of zone from Android's tzdata file (bionic's format); malloc'd, NULL when missing. */
 char *read_zone_data(const char *tzdata, const char *zone, size_t *len);
 
-/* The shell script (run as the container's user) that puts dark mode, the accent and the pointer size in
- * GSettings; 0 when there is nothing to set. */
+/* The shell script (run as the container's user) that puts dark mode, the accent, the pointer size, the text scale,
+ * the clock format and animations in GSettings (and animations in KDE's kdeglobals); 0 when there is nothing to set. */
 int build_appearance_script(const struct pc_settings *s, unsigned uid, char *out, size_t cap);

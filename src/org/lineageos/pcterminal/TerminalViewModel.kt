@@ -31,6 +31,7 @@ import org.lineageos.pcterminal.core.Features
 import org.lineageos.pcterminal.core.FeaturesUpdate
 import org.lineageos.pcterminal.core.Formats
 import org.lineageos.pcterminal.core.ImageIndex
+import org.lineageos.pcterminal.core.MicrophoneChoice
 import org.lineageos.pcterminal.core.Names
 import org.lineageos.pcterminal.core.ProgramClipboard
 import org.lineageos.pcterminal.core.Tabs
@@ -295,6 +296,10 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun rename(name: String, newName: String) = runOnContainer(name) { it.rename(name, newName) }
+
+    fun setMicrophone(name: String, choice: MicrophoneChoice) = runOnContainer(name) { it.setContainerOptions(name, microphone = choice) }
+
+    fun setSystemd(name: String, isOn: Boolean) = runOnContainer(name) { it.setContainerOptions(name, isSystemd = isOn) }
 
     private fun <T> runOnContainer(name: String, action: (ContainerClient<FileDescriptor>) -> DaemonResult<T>) {
         viewModelScope.launch(Dispatchers.IO) {

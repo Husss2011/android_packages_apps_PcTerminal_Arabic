@@ -31,6 +31,7 @@
 #include "container_files.h"
 #include "ids.h"
 #include "inroot.h"
+#include "json.h"
 #include "sys_compat.h"
 
 #ifdef __ANDROID__
@@ -438,6 +439,21 @@ static void run_init(void)
 	}
 }
 
+/* Where distros keep systemd; the first that is there becomes the init of a container that asked for it. */
+static const char *const SYSTEMD_PATHS[] = { "/usr/lib/systemd/systemd", "/lib/systemd/systemd" };
+
+/* systemd as pid 1 (README, "systemd"): container= tells it it runs in a container (no getty on
+ * real consoles, no udev, no clock), and it finds its delegated group mounted at /sys/fs/cgroup. Returns only when
+ * the rootfs has no systemd: the container then gets pc-init as always. */
+static void exec_systemd(void)
+{
+	static char arg0[] = "/sbin/init";
+	static char *const argv[] = { arg0, NULL };
+	static char *const envp[] = { "container=pc-containerd", "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", NULL };
+	for (size_t i = 0; i < sizeof SYSTEMD_PATHS / sizeof *SYSTEMD_PATHS; i++)
+		execve(SYSTEMD_PATHS[i], argv, envp);
+}
+
 /* pid 1 of the container: sets it up, says so on status, then becomes the init. */
 static void run_container(const struct sys_env *env, const struct start_spec *spec, const struct storage_mounts *storage, int status)
 {
@@ -452,6 +468,8 @@ static void run_container(const struct sys_env *env, const struct start_spec *sp
 		dup2(null, fd);
 	setsid();
 	umask(022);
+	if (spec->is_systemd)
+		exec_systemd();
 	run_init();
 }
 
@@ -631,8 +649,9 @@ static void set_groups(const struct exec_spec *spec)
 		errno = 0; /* denied in host trials */
 }
 
-/* The command's process, already inside every namespace: terminal, ids, folder, then exec. */
-static void run_command(const struct exec_spec *spec, int slave, int status)
+/* The command's process, already inside every namespace: terminal, ids, folder, then exec. err_fd (or -1) takes the
+ * place of its stderr. */
+static void run_command(const struct exec_spec *spec, int slave, int status, int err_fd)
 {
 	sigset_t none;
 	sigemptyset(&none);
@@ -648,6 +667,8 @@ static void run_command(const struct exec_spec *spec, int slave, int status)
 		ioctl(slave, TIOCSCTTY, 0);
 	for (int fd = 0; in >= 0 && fd < 3; fd++)
 		dup2(in, fd);
+	if (err_fd >= 0)
+		dup2(err_fd, 2);
 	/* Nothing of the daemon's (its listening socket) reaches the command. */
 	syscall(SYS_close_range, 3, ~0U, CLOSE_RANGE_CLOEXEC);
 	set_groups(spec);
@@ -658,6 +679,150 @@ static void run_command(const struct exec_spec *spec, int slave, int status)
 	exec_command(spec->argv, spec->envp);
 	report_error(status, spec->argv[0]);
 	_exit(127);
+}
+
+/* ---- launches the daemon follows (README, "Launches") ----------------------------------------- */
+
+#define STDERR_TAIL 4096
+#define SUPERVISE_POLL_MS 200
+
+struct tail {
+	char text[STDERR_TAIL];
+	size_t len;
+};
+
+/* Keeps the last STDERR_TAIL bytes read. */
+static void add_tail(struct tail *t, const char *buf, size_t n)
+{
+	if (n >= STDERR_TAIL) {
+		memcpy(t->text, buf + n - STDERR_TAIL, STDERR_TAIL);
+		t->len = STDERR_TAIL;
+		return;
+	}
+	size_t keep = t->len + n > STDERR_TAIL ? STDERR_TAIL - n : t->len;
+	memmove(t->text, t->text + t->len - keep, keep);
+	memcpy(t->text + keep, buf, n);
+	t->len = keep + n;
+}
+
+static int is_valid_utf8(const char *s)
+{
+	for (const unsigned char *p = (const unsigned char *)s; *p;) {
+		int extra = *p < 0x80 ? 0 : (*p & 0xE0) == 0xC0 ? 1 : (*p & 0xF0) == 0xE0 ? 2 : (*p & 0xF8) == 0xF0 ? 3 : -1;
+		if (extra < 0)
+			return 0;
+		for (int i = 1; i <= extra; i++)
+			if ((p[i] & 0xC0) != 0x80)
+				return 0;
+		p += extra + 1;
+	}
+	return 1;
+}
+
+/* Every fd but the ones in keep: the supervisor never execs, so nothing of the daemon's (the client's connection,
+ * the listening socket) may stay open in it. */
+static void close_all_but(const int *keep, size_t count)
+{
+	long max = sysconf(_SC_OPEN_MAX);
+	for (int fd = 3; fd < (max > 0 && max < 65536 ? max : 65536); fd++) {
+		int is_kept = 0;
+		for (size_t i = 0; i < count; i++)
+			is_kept |= keep[i] == fd;
+		if (!is_kept)
+			close(fd);
+	}
+}
+
+/* The tail as text for JSON: no cut UTF-8 sequence at the start, no byte that is not UTF-8, no NUL. */
+static void build_tail_text(const struct tail *t, char *out, size_t cap)
+{
+	size_t start = 0, used = 0;
+	while (start < t->len && ((unsigned char)t->text[start] & 0xC0) == 0x80)
+		start++;
+	for (size_t i = start; i < t->len && used + 1 < cap; i++) {
+		unsigned char c = (unsigned char)t->text[i];
+		int is_kept = c >= 0x20 || c == '\n' || c == '\t' || c >= 0x80;
+		out[used++] = is_kept && c != 0x7F ? (char)c : '?';
+	}
+	out[used] = 0;
+	if (!is_valid_utf8(out))
+		for (char *p = out; *p; p++)
+			*p = (unsigned char)*p >= 0x80 ? '?' : *p;
+}
+
+static long long read_monotonic_ms(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static void write_launch_record(int fd, int wstatus, long long elapsed_ms, const struct tail *tail)
+{
+	static char text[STDERR_TAIL + 1];
+	struct jw w;
+	build_tail_text(tail, text, sizeof text);
+	jw_init(&w);
+	jw_begin_object(&w);
+	jw_key_string(&w, "state", "exited");
+	jw_key_int(&w, "status", WIFEXITED(wstatus) ? WEXITSTATUS(wstatus) : -1);
+	jw_key_int(&w, "signal", WIFSIGNALED(wstatus) ? WTERMSIG(wstatus) : 0);
+	jw_key_int(&w, "elapsed_ms", elapsed_ms);
+	jw_key_string(&w, "stderr", text);
+	jw_end_object(&w);
+	const char *line = jw_line(&w);
+	if (write_all(fd, line, strlen(line)) || write_all(fd, "\n", 1))
+		errno = 0;
+	jw_free(&w);
+}
+
+/* Reads the command's stderr until it ends, then writes how it ended. Programs it started may still hold the pipe:
+ * the supervisor reads on (and throws away) until they let go, so none gets SIGPIPE or blocks on a full pipe. */
+static void __attribute__((noreturn)) supervise(pid_t command, int err, int track_fd)
+{
+	static struct tail tail;
+	char buf[4096];
+	struct pollfd p = { err, POLLIN, 0 };
+	long long started = read_monotonic_ms();
+	int wstatus = 0, is_open = 1;
+	for (;;) {
+		int ready = is_open ? poll(&p, 1, SUPERVISE_POLL_MS) : (usleep(SUPERVISE_POLL_MS * 1000), 0);
+		ssize_t n = ready > 0 ? read(err, buf, sizeof buf) : -1;
+		if (n > 0)
+			add_tail(&tail, buf, (size_t)n);
+		is_open = is_open && !(ready > 0 && n == 0);
+		if (waitpid(command, &wstatus, WNOHANG) == command)
+			break;
+	}
+	write_launch_record(track_fd, wstatus, read_monotonic_ms() - started, &tail);
+	close(track_fd);
+	while (is_open && read(err, buf, sizeof buf) > 0)
+		;
+	_exit(0);
+}
+
+/* The supervisor: inside the container's namespaces like the command, whose parent it is, so it can wait for it.
+ * The command's pid inside goes to report; the entering child exits and the container's init adopts the supervisor. */
+static void run_supervisor(const struct exec_spec *spec, int slave, int status, int report)
+{
+	int err[2];
+	pid_t supervisor = pipe2(err, O_CLOEXEC) ? -1 : fork();
+	if (supervisor != 0)
+		_exit(supervisor < 0);
+	prctl(PR_SET_NAME, "pc-launch");
+	signal(SIGCHLD, SIG_DFL);
+	const int keep[] = { status, report, err[0], err[1], spec->track_fd, slave };
+	close_all_but(keep, sizeof keep / sizeof *keep);
+	pid_t command = fork();
+	if (command == 0)
+		run_command(spec, slave, status, err[1]);
+	close(err[1]);
+	close(status);
+	write_all(report, &command, sizeof command);
+	close(report);
+	if (command < 0)
+		_exit(1);
+	supervise(command, err[0], spec->track_fd);
 }
 
 static void run_entering_child(const struct sys_env *env, const struct exec_spec *spec, int slave, int status, int report)
@@ -673,9 +838,11 @@ static void run_entering_child(const struct sys_env *env, const struct exec_spec
 	for (size_t i = 0; i < NS_COUNT; i++)
 		if (setns(ns[i], 0))
 			fail_exit(status, NAMESPACES[i], 1);
+	if (spec->is_tracked)
+		run_supervisor(spec, slave, status, report);
 	pid_t pid = fork();
 	if (pid == 0)
-		run_command(spec, slave, status);
+		run_command(spec, slave, status, -1);
 	write_all(report, &pid, sizeof pid);
 	_exit(0);
 }
@@ -702,7 +869,8 @@ static int linux_exec_in(const struct sys_env *env, const struct exec_spec *spec
 	close(status[0]), close(report[0]);
 	error[n > 0 ? n : 0] = 0;
 	failed = failed || n > 0;
-	*pid = failed ? -1 : find_ns_pid(env->proc, host_pid);
+	/* A tracked command's pid comes from the supervisor, inside the container's pid namespace already. */
+	*pid = failed ? -1 : spec->is_tracked ? host_pid : find_ns_pid(env->proc, host_pid);
 	if (failed && *pty >= 0)
 		close(*pty), *pty = -1;
 	return failed ? -1 : 0;
