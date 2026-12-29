@@ -28,10 +28,10 @@ python3 - "$HERE/res" "$WORK/gen/R.kt" <<'PY'
 import sys, xml.etree.ElementTree as ET
 from pathlib import Path
 res = Path(sys.argv[1])
-root = ET.parse(res / "values" / "strings.xml").getroot()
+entries = [e for path in sorted((res / "values").glob("strings*.xml")) for e in ET.parse(path).getroot()]
 kinds = {
-    "string": [e.get("name") for e in root if e.tag == "string"],
-    "plurals": [e.get("name") for e in root if e.tag == "plurals"],
+    "string": [e.get("name") for e in entries if e.tag == "string"],
+    "plurals": [e.get("name") for e in entries if e.tag == "plurals"],
     "drawable": sorted(f.stem for f in (res / "drawable").glob("*.xml")),
 }
 blocks = []

@@ -15,6 +15,9 @@
     <!-- vold lets go of a USB drive before a container gets the whole disk, and mounts it again afterwards. -->
     <uses-permission android:name="android.permission.MOUNT_UNMOUNT_FILESYSTEMS" />
 
+    <!-- The app store's daily look for updates, when the person turns it on (README, "App store"). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <!-- PcWayland opens the window of an app typed here on the display of this window (TerminalDisplay). -->
     <uses-permission android:name="org.lineageos.pcwayland.permission.TERMINAL_DISPLAY" />
 
@@ -47,6 +50,35 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- The Linux app store (README, "App store"): Flathub's apps, installed with flatpak in a container. A
+             launcher entry of its own; it does nothing until it is used. -->
+        <activity
+            android:name=".store.StoreActivity"
+            android:label="@string/store_app_name"
+            android:icon="@mipmap/ic_store"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="org.lineageos.pcterminal.store"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode">
+            <layout
+                android:defaultWidth="1040dp"
+                android:defaultHeight="680dp"
+                android:minWidth="480dp"
+                android:minHeight="360dp" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- The store's daily update check (store/UpdateCheck.kt), scheduled only while its switch is on. -->
+        <service
+            android:name=".store.UpdateCheckJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <!-- MainActivity with a command to run in a new tab (ACTION_RUN, MainActivity.runRequested). -->
         <activity-alias

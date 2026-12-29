@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A shopping bag with a prompt chevron: the Linux app store. Also the update notification's small icon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="@color/icon_foreground"
+        android:pathData="M42,40v-2a12,12 0,0 1,24 0v2h10l-3,34h-38l-3,-34zM48,40h12v-2a6,6 0,0 0,-12 0z" />
+    <path
+        android:fillColor="@color/icon_background"
+        android:pathData="M46,50l10,8l-10,8l-3.4,-4.2l4.8,-3.8l-4.8,-3.8z" />
+</vector>

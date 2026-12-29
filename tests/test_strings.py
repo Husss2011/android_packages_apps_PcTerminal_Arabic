@@ -12,13 +12,17 @@ LANGUAGES = ("values", "values-pt")
 PLACEHOLDER = re.compile(r"%\d\$[sd]")
 
 
+def read_entries(folder, tag):
+    """Every strings*.xml of the folder: strings.xml and the store's strings_store.xml."""
+    return [e for path in sorted((RES / folder).glob("strings*.xml")) for e in ET.parse(path).getroot() if e.tag == tag]
+
+
 def read_strings(folder):
-    return {e.get("name"): e.text or "" for e in ET.parse(RES / folder / "strings.xml").getroot() if e.tag == "string"}
+    return {e.get("name"): e.text or "" for e in read_entries(folder, "string")}
 
 
 def read_plurals(folder):
-    root = ET.parse(RES / folder / "strings.xml").getroot()
-    return {e.get("name"): {item.get("quantity"): item.text or "" for item in e} for e in root if e.tag == "plurals"}
+    return {e.get("name"): {item.get("quantity"): item.text or "" for item in e} for e in read_entries(folder, "plurals")}
 
 
 def used_ids(kind):
