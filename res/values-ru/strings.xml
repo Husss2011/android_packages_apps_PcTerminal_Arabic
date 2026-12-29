@@ -114,4 +114,10 @@
     <string name="settings_title">Настройки</string>
     <string name="setting_shift_arrows">Shift+Влево и Shift+Вправо переключают вкладки</string>
     <string name="setting_shift_arrows_hint">Когда включено, программы в терминале больше не получают эти клавиши.</string>
+    <string name="option_systemd">Запускать с systemd</string>
+    <string name="option_systemd_hint">Службы вроде Docker, PostgreSQL и sshd запускаются сами. Действует со следующего запуска.</string>
+    <string name="option_microphone">Микрофон для приложений Linux</string>
+    <string name="microphone_ask">Спрашивать</string>
+    <string name="microphone_allow">Разрешить</string>
+    <string name="microphone_deny">Запретить</string>
 </resources>

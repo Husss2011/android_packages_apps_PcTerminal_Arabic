@@ -114,4 +114,10 @@
     <string name="settings_title">Configurações</string>
     <string name="setting_shift_arrows">Shift+Esquerda e Shift+Direita trocam de aba</string>
     <string name="setting_shift_arrows_hint">Ligado, os programas no terminal não recebem mais essas teclas.</string>
+    <string name="option_systemd">Iniciar com o systemd</string>
+    <string name="option_systemd_hint">Serviços como Docker, PostgreSQL e sshd sobem sozinhos. Vale a partir do próximo início.</string>
+    <string name="option_microphone">Microfone para apps Linux</string>
+    <string name="microphone_ask">Perguntar</string>
+    <string name="microphone_allow">Permitir</string>
+    <string name="microphone_deny">Bloquear</string>
 </resources>

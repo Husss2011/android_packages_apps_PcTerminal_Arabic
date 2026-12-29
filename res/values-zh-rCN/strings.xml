@@ -114,4 +114,10 @@
     <string name="settings_title">设置</string>
     <string name="setting_shift_arrows">Shift+左方向键和 Shift+右方向键切换标签页</string>
     <string name="setting_shift_arrows_hint">开启后，终端中的程序将不再收到这些按键。</string>
+    <string name="option_systemd">使用 systemd 启动</string>
+    <string name="option_systemd_hint">Docker、PostgreSQL 和 sshd 等服务会自动启动。下次启动时生效。</string>
+    <string name="option_microphone">Linux 应用的麦克风</string>
+    <string name="microphone_ask">询问</string>
+    <string name="microphone_allow">允许</string>
+    <string name="microphone_deny">阻止</string>
 </resources>
