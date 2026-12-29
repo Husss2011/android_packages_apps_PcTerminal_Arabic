@@ -30,7 +30,8 @@ the same protocol (`list`, `exec`, `apps`, `icon`).
   domain), as `adb shell` does after `adb root`; the system has no `su`. For a PC without a network
   or a second computer for adb, and for apps such as Termux that do not run in the desktop's Android user.
 - **USB devices and drives**: the USB button (or **USB devices** on the first page) lists what is plugged in. Share
-  a device with a container (flashrom with a CH341A, Arduino and phone flashing tools reach it through libusb) or
+  a device with a container (flashrom with a CH341A and phone flashing tools reach it through libusb, the Arduino IDE
+  and esptool through its serial port, browsers a FIDO2 key through its HID raw node) or
   give a whole drive to a container (`fdisk`, `dd`, formatting), and take it back (see USB devices and drives).
 - Keys: Ctrl+Shift+T new tab, Ctrl+Shift+W close tab, Ctrl+Tab / Ctrl+PageDown and Ctrl+PageUp switch tabs
   (also Shift+Left and Shift+Right, as in Yakuake, when turned on in Settings, the gear button: off by default, so
@@ -111,6 +112,39 @@ namespaces. That child forks the command (which lands in the container's pid nam
 init when the child exits), sets its groups from the container's `/etc/group`, its ids, its folder, and
 `execve`s it with the `PATH` of its environment. The pty master goes back to the client with `SCM_RIGHTS`; the
 daemon keeps nothing. `resize` takes the master back (also by `SCM_RIGHTS`) and sets `TIOCSWINSZ`.
+
+### Memory
+
+init starts every service with `oom_score_adj` -1000 (never killed) unless the service sets its own, and the
+containers' processes used to inherit that from the daemon: the kernel's OOM killer never took a Linux program, and a
+browser or a build that filled the RAM made Android kill its own apps, SystemUI or the compositor instead.
+
+- **OOM score.** `pc-containerd.rc` sets the daemon to -900 (it serves every terminal and the compositor and stays
+  alive). The container's init and every process the daemon starts in a container (shells, `exec`, session pieces,
+  autostart, launcher apps) write `CONTAINER_OOM_SCORE_ADJ`, 800, to their own `oom_score_adj` before anything else
+  (`containerd/src/cgroup.h`), so whatever they fork has it too. 800 is Android's `SERVICE_B_ADJ`: Linux programs go
+  after Android's cached apps and before its previous, home, perceptible, visible and foreground apps. lmkd only kills
+  the apps it tracks, so for it nothing changes; the score is for the kernel's OOM killer.
+- **Memory limits.** At every start the daemon writes `memory.high` and `memory.max` to `pc-containers` (all
+  containers together) and to the container's own group, from `MemTotal`: Android keeps a quarter of the RAM, at least
+  1.5 GiB and at most 4 GiB, before `memory.high`, where the kernel slows the containers' programs down and reclaims
+  their memory (to zram), and half of that before `memory.max`, where the kernel's OOM killer takes the biggest program
+  of the group (`memory.oom.group` stays 0: only that program ends, not the container). An 8 GiB PC: 6 GiB and 7 GiB; a
+  16 GiB one: 12 GiB and 14 GiB. Below 1.5 GiB of RAM the limits are half and three quarters of it. Files are written in
+  place and only where they exist, so host trials and a kernel without the memory controller are left alone.
+- To check on a device: `cat /proc/$(pidof pc-containerd)/oom_score_adj` (-900), the same for a process of a container
+  (800), and `cat /sys/fs/cgroup/pc-containers/memory.high`.
+
+### Snap and systemd
+
+There is no systemd in a container, so snapd cannot run. On Ubuntu, apt's `firefox`, `chromium-browser` and
+`thunderbird` are only transition packages that install a snap: they failed halfway. Every container that has
+`/etc/apt/preferences.d` (Debian, Ubuntu, Mint, Kali, Devuan) gets `pc-no-snapd.pref` at every start
+(`containerd/src/container_files.c`), which pins `snapd` to -10 as Linux Mint does, so apt refuses those packages at once
+and installs nothing. The file says where to get them, and the install page says it for Ubuntu: Flatpak
+(`flatpak install flathub org.mozilla.firefox`, `org.chromium.Chromium`, `org.mozilla.Thunderbird`) or Mozilla's own apt
+repository for Firefox. Services that need `systemctl` (Docker, PostgreSQL, sshd) do not start by themselves either;
+start them by hand.
 
 ### Session
 
@@ -526,7 +560,12 @@ lists both (`usb_list`, `disk_list`, PROTOCOL.md) and starts a stopped container
   the host's, recursively and read-only, so that is there already (sysfs attributes are world readable) and there
   is nothing to add. **Sharing ends when the device is unplugged**; a device plugged back has a new address and
   is shared again, by the person (the app lists it again by its address, so a new request is a new decision). It
-  also ends when the container stops (its mount namespace goes away) and on `usb_unshare`. A device with a mounted
+  also ends when the container stops (its mount namespace goes away) and on `usb_unshare`. The device's serial ports
+  (`/dev/ttyUSBN` of usb-serial adapters, `/dev/ttyACMN` of CDC ACM boards) and HID raw nodes (`/dev/hidrawN`) go with
+  it at the same paths: the daemon walks the device's sysfs folder (links not followed, four levels: interface, port,
+  `tty`, node) for folders with those names and a `dev` attribute. The Arduino IDE, esptool, PlatformIO and minicom
+  upload and talk through the port, and browsers reach FIDO2 keys through hidraw. `usb_unshare` and the watcher take
+  them back with the device. A device with a mounted
   disk of Android's, or a disk held by a container, is refused (`busy`): that is the drive case.
 - **A drive as a whole disk** (`disk_share`): the app has vold let go first (`StorageManager.unmount`, with
   `MOUNT_UNMOUNT_FILESYSTEMS` in the manifest and in `etc/privapp-permissions-pcterminal.xml`, as PcDisks does),
@@ -559,7 +598,8 @@ lists both (`usb_list`, `disk_list`, PROTOCOL.md) and starts a stopped container
 
 ### Gamepads, KVM and the VPN
 
-Three switches per Android user, all on by default, and a fourth, off, for the screen reader, kept in `/data/linux/<userId>/features.json` and set with the
+Three switches per Android user, on by default, and four that are off until the person turns them on (the screen
+reader, ROCm, virtual input devices and network tunnels), kept in `/data/linux/<userId>/features.json` and set with the
 daemon's `features` request (the Devices page of Terminal; PROTOCOL.md).
 
 - **Game controllers.** The input devices of the host that have a button from `BTN_JOYSTICK` to the end of
@@ -574,6 +614,14 @@ daemon's `features` request (the Devices page of Terminal; PROTOCOL.md).
 - **KVM.** `/dev/kvm`, when the host has it, in the same way: owner and group show as the container's user, so
   QEMU, libvirt's session mode, the Android emulator and Waydroid-like tools open it without a `kvm` group. The host
   node's mode is kept (`ueventd.rc` decides it).
+- **ROCm, virtual input devices, network tunnels.** The same clone for `/dev/kfd` (AMD's compute device: ROCm and
+  PyTorch on AMD GPUs, #545; the render nodes are shared already, and the device's `ueventd.rc` makes it 0666),
+  `/dev/uinput` and Android's `/dev/tun`, which the container sees as `/dev/net/tun` (ueventd names misc devices after
+  their sysfs folder). They are off by default because they reach further than the others: a program with `uinput`
+  makes keyboards, mice and controllers that Android gets too (Steam Input's remapping needs it, and so could a program
+  that types into Android), and `tun` is only useful in a network namespace the container makes itself (podman's pasta,
+  slirp4netns), since the containers share Android's network and their root cannot make an interface there. A host
+  without `/dev/kfd` (no AMD GPU) shows the switch disabled.
 - **VPN.** See "Network and VPN".
 - **Terminal and TalkBack/BackTalk.** The terminal view exposes the screen as text with the cursor as the selection
   (`ui/Accessibility.kt`, `ScreenText`), and speaks changes itself (`ScreenAnnouncer`): typed or erased characters at
@@ -681,7 +729,16 @@ to the front and `AppTask.moveTaskTo` lays it along the top of the display, insi
 (`placeDropDown` in `core/`). The window keeps its caption bar.
 
 Settings: the gear button opens the app's own settings (`ui/SettingsPage.kt`), kept in the `settings` shared
-preferences. For now one switch: Shift+Left and Shift+Right as tab keys (`SHIFT_TAB_SHORTCUTS` in `ui/Keys.kt`).
+preferences: Shift+Left and Shift+Right as tab keys (`SHIFT_TAB_SHORTCUTS` in `ui/Keys.kt`), and whether programs may
+read the clipboard (below, off by default).
+
+Operating system commands (`Terminal.OSC_COMMANDS`, payloads in `core/.../terminal/Osc.kt`): 0 and 2 set the title;
+**7** (`file://host/path`, sent by bash's and zsh's prompt helpers, fish and vte.sh) keeps the shell's folder, and a new
+tab opens there (`exec` with `cwd`); **8** marks hyperlinks (`ls --hyperlink`, gcc, systemd tools, delta): the cells keep a
+link id (`TerminalLine.links`, at most 4096 addresses kept), the text is underlined, and Ctrl+click opens `http`,
+`https` and `mailto` addresses in Android (Shift+Ctrl+click while a program takes the mouse); **52** sets the clipboard
+from base64 (vim's and neovim's OSC 52 providers, tmux `set-clipboard`, also over SSH), and answers a query (`?`) only
+when the Settings switch allows reading. An OSC string longer than 1 Mi characters is dropped, not cut.
 
 Terminal apps: a Linux app whose desktop entry says `Terminal=true` (htop, vim, mc) opens from the launcher in a new
 tab. The compositor starts `RunActivity`, an alias of `MainActivity` guarded by the signature permission
@@ -777,14 +834,14 @@ priv-app; `system_app` already has the binder call into vold.
 
 The kernel has what this needs: user, pid, mount, UTS, IPC and cgroup namespaces, cgroup v2 with memory and pids,
 overlayfs, FUSE, seccomp, Landlock, `openat2`, `open_tree`/`move_mount`/`mount_setattr`, `TIOCGPTPEER`,
-`cgroup.kill`. Missing: **`CONFIG_SYSVIPC`** (Android turns System V IPC off), so programs that need `shmget`
-or System V semaphores (X11's MIT-SHM, some databases) fail inside; `CONFIG_BINFMT_MISC` is a module.
+`cgroup.kill`, System V IPC (`CONFIG_SYSVIPC`, turned on in the device's `pc.config` for X11's MIT-SHM and databases)
+and `CONFIG_BINFMT_MISC`.
 
 ## Limits
 
-- **Not built with Soong or run on a device yet**: the host tests, a rootless host trial with Alpine, a syntax
-  check of the daemon against bionic's headers and the app's host typecheck have run (the typecheck needs a previous
-  build's jars). The USB devices and drives, and the window buttons, were written after those runs.
+- **Written without a device run yet**: the memory limits and OOM scores (Memory), the snapd pin, the ROCm, uinput
+  and TUN switches, the serial ports and HID raw nodes of a shared USB device, and OSC 7, 8 and 52 were checked
+  statically only (the daemon compiled with clang -Wall -Wextra -Werror, the app with `tools/typecheck.sh`).
 - **Root shells on the host trial only.** As a normal user only container root is mapped, so the person's
   account is exercised on the device only.
 - **External storage** is attached by a watcher process of the daemon (see External storage), written against
@@ -832,8 +889,9 @@ or System V semaphores (X11's MIT-SHM, some databases) fail inside; `CONFIG_BINF
 - **xattrs and file capabilities** in images are not restored (e.g. `ping`'s `cap_net_raw`); device nodes in
   images are skipped (the container gets its `/dev` from the host).
 - **The image** is checked against `SHA256SUMS` from the same server; its GPG signature is not checked.
-- **No input method**: the terminal takes hardware keys (with dead keys); the on-screen keyboard and IME
-  composition are not wired. No reflow on resize.
+- **Input method**: the on-screen keyboard works (`ui/SoftKeyboard.kt`: typed text, keys and deletions, a composed
+  word typed when the keyboard finishes it), but the composition is not drawn in the terminal while it is under way.
+  No reflow on resize.
 - **Selection** follows the main screen's scrolling; on the alternate screen, or when a program scrolls only
   part of the screen, it stays on the cells, not the text. Mouse reports use X10 or SGR (1006); UTF-8 (1005)
   and urxvt (1015) coordinates are not sent, so X10 stops at column and row 223.

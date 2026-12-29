@@ -1,12 +1,14 @@
 #define _GNU_SOURCE
 #include "cgroup.h"
 
+#include <fcntl.h>
 #include <ftw.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "util.h"
 
@@ -52,6 +54,71 @@ int find_ns_pid(const char *proc, int pid)
 		last = *p == '\t' || *p == ' ' ? p + 1 : last;
 	return atoi(last);
 }
+
+/* ---- memory ----------------------------------------------------------------------------- */
+
+#define GIB (1024ULL * 1024 * 1024)
+#define ANDROID_SHARE_MIN (3 * GIB / 2)
+#define ANDROID_SHARE_MAX (4 * GIB)
+
+void build_memory_limits(unsigned long long total_bytes, struct memory_limits *out)
+{
+	unsigned long long share = total_bytes / 4;
+	share = share < ANDROID_SHARE_MIN ? ANDROID_SHARE_MIN : share > ANDROID_SHARE_MAX ? ANDROID_SHARE_MAX : share;
+	int is_small = total_bytes <= share;
+	out->high = is_small ? total_bytes / 2 : total_bytes - share;
+	out->max = is_small ? total_bytes / 4 * 3 : total_bytes - share / 2;
+}
+
+int parse_mem_total(const char *meminfo, unsigned long long *bytes)
+{
+	unsigned long long kib = 0;
+	if (find_keyed_number(meminfo, "MemTotal:", &kib) || !kib)
+		return -1;
+	*bytes = kib * 1024;
+	return 0;
+}
+
+/* A control file of a group, written in place: cgroupfs takes no new files and no renames. */
+static int write_control(const char *dir, const char *leaf, unsigned long long value)
+{
+	char path[PATH_MAX], text[32];
+	snprintf(path, sizeof path, "%s/%s", dir, leaf);
+	snprintf(text, sizeof text, "%llu\n", value);
+	int fd = open(path, O_WRONLY | O_CLOEXEC | O_NOFOLLOW);
+	if (fd < 0)
+		return -1;
+	int failed = write(fd, text, strlen(text)) != (ssize_t)strlen(text);
+	close(fd);
+	return failed ? -1 : 0;
+}
+
+void apply_memory_limits(const char *cgroup_dir, const char *proc)
+{
+	char path[PATH_MAX], text[4096];
+	unsigned long long total = 0;
+	struct memory_limits limits;
+	snprintf(path, sizeof path, "%s/meminfo", proc);
+	if (read_text_file(path, text, sizeof text) || parse_mem_total(text, &total))
+		return;
+	build_memory_limits(total, &limits);
+	if (write_control(cgroup_dir, "memory.max", limits.max) | write_control(cgroup_dir, "memory.high", limits.high))
+		fprintf(stderr, "pc-containerd: %s: no memory limits\n", cgroup_dir);
+}
+
+int set_oom_score_adj(int value)
+{
+	char text[16];
+	snprintf(text, sizeof text, "%d\n", value);
+	int fd = open("/proc/self/oom_score_adj", O_WRONLY | O_CLOEXEC);
+	if (fd < 0)
+		return -1;
+	int failed = write(fd, text, strlen(text)) != (ssize_t)strlen(text);
+	close(fd);
+	return failed ? -1 : 0;
+}
+
+/* ---- processes ---------------------------------------------------------------------------- */
 
 static int read_procs(const char *cgroup_dir, char *text, size_t cap)
 {

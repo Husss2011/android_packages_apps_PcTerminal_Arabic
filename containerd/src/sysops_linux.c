@@ -474,6 +474,9 @@ static void run_namespace_child(const struct sys_env *env, const struct start_sp
 {
 	char c;
 	int flags = CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWUTS | CLONE_NEWIPC | CLONE_NEWCGROUP;
+	/* The container's init and what it forks: not init's -1000, which the daemon inherits (cgroup.h). */
+	if (set_oom_score_adj(CONTAINER_OOM_SCORE_ADJ))
+		errno = 0;
 	if (prepare_rootfs(env, spec->rootfs))
 		fail_exit(status, "setuid rootfs", 1);
 	if (read_all(to_child, &c, 1) || unshare(flags))
@@ -662,6 +665,9 @@ static void run_entering_child(const struct sys_env *env, const struct exec_spec
 	int ns[NS_COUNT];
 	if (!env->is_rootless && join_cgroup(env, spec->cgroup_dir, (int)syscall(SYS_getpid)))
 		errno = 0; /* stats miss it, nothing else */
+	/* Every command, session piece and app of the container (cgroup.h): raising it needs no privilege. */
+	if (set_oom_score_adj(CONTAINER_OOM_SCORE_ADJ))
+		errno = 0;
 	if (open_namespaces(spec->init_pid, ns))
 		fail_exit(status, "namespaces", 1);
 	for (size_t i = 0; i < NS_COUNT; i++)

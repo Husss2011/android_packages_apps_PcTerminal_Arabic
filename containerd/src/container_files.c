@@ -211,6 +211,23 @@ static void write_font_conf(const struct container_files *f)
 		write_text(f, "etc/fonts/conf.d/99-pc-android-fonts.conf", FONT_CONF, 0644);
 }
 
+/* Ubuntu's apt packages of Firefox, Chromium and Thunderbird only install their snap, and snapd needs systemd, which no
+ * container runs: with snapd pinned out, apt refuses them at once instead of failing halfway, as on Linux Mint. Written
+ * where apt is (Debian and its family). The README and the install page point to Flatpak. */
+static const char NO_SNAPD_PREFERENCE[] =
+	"# pc-containerd writes this file at every start. snapd needs systemd, which this container does not run.\n"
+	"# Firefox, Chromium and Thunderbird: flatpak install flathub org.mozilla.firefox (org.chromium.Chromium,\n"
+	"# org.mozilla.Thunderbird), or Firefox from Mozilla's own apt repository.\n"
+	"Package: snapd\n"
+	"Pin: release a=*\n"
+	"Pin-Priority: -10\n";
+
+static void write_apt_preferences(const struct container_files *f)
+{
+	if (is_dir(f, "etc/apt/preferences.d"))
+		write_text(f, "etc/apt/preferences.d/pc-no-snapd.pref", NO_SNAPD_PREFERENCE, 0644);
+}
+
 int write_container_files(const struct container_files *f)
 {
 	char text[512];
@@ -228,6 +245,7 @@ int write_container_files(const struct container_files *f)
 	prepare_display(f);
 	make_service_dirs(f);
 	write_font_conf(f);
+	write_apt_preferences(f);
 	return failed;
 }
 

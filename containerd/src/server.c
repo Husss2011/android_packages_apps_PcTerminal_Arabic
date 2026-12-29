@@ -189,7 +189,8 @@ static void send_container(const struct request *q, const struct container *c)
 
 /* ---- starting and stopping ------------------------------------------------------------- */
 
-/* Memory and pids accounting for the containers' groups; Android may have enabled some already. */
+/* Memory and pids accounting for the containers' groups; Android may have enabled some already. The limits go on the
+ * group of all containers (what they use together) and on this one (README, "Memory"). */
 static void prepare_cgroup(const struct request *q, const char *dir)
 {
 	char parent[PATH_MAX], control[PATH_MAX];
@@ -210,6 +211,10 @@ static void prepare_cgroup(const struct request *q, const char *dir)
 		}
 	if (!mkdir(dir, 0755))
 		chmod(dir, 0755);
+	if (q->s->env->is_rootless)
+		return;
+	apply_memory_limits(parent, q->s->env->proc);
+	apply_memory_limits(dir, q->s->env->proc);
 }
 
 /* /data/misc/pc-wayland/<user>: owned by that user's system uid (the compositor connects as it and puts
@@ -1425,6 +1430,22 @@ static int read_usb_address(const struct request *q, long long *bus, long long *
 	return json_int(q->j, "bus", bus) || json_int(q->j, "dev", dev) || *bus < 1 || *bus > 999 || *dev < 1 || *dev > 999;
 }
 
+/* At most this many serial ports and HID raw nodes go with one device: one sync_nodes batch holds 32. */
+#define USB_CHILDREN_MAX 16
+
+/* The serial ports and HID raw nodes of a device (devices.h) as nodes to attach after its own; their number. */
+static int plan_usb_children(const struct sys_env *env, const struct usb_device *d, struct node_set *children, char sources[][PATH_MAX],
+			     struct node_spec *out)
+{
+	int n = list_usb_child_nodes(env, d, children);
+	n = n > USB_CHILDREN_MAX ? USB_CHILDREN_MAX : n;
+	for (int i = 0; i < n; i++) {
+		snprintf(sources[i], PATH_MAX, "%s%s", env->dev, children->paths[i] + 4);
+		out[i] = (struct node_spec){ sources[i], children->paths[i] };
+	}
+	return n;
+}
+
 static const char *handle_usb_share(struct request *q)
 {
 	static struct node_holder holders[HOLDERS_MAX];
@@ -1454,8 +1475,11 @@ static const char *handle_usb_share(struct request *q)
 		mountinfo[0] = 0;
 	if (is_node_held(holders, held, path) || is_device_in_use(q->s->env, &d, mountinfo) || is_device_disk_held(q->s->env, &d, holders, held))
 		return "busy";
-	struct node_spec node = { source, path };
-	if (sync_one_node(q, init, c.id_base, &node, 1, NULL, 0))
+	static struct node_set children;
+	static char sources[NODES_MAX][PATH_MAX];
+	struct node_spec nodes[1 + USB_CHILDREN_MAX] = { { source, path } };
+	int count = 1 + plan_usb_children(q->s->env, &d, &children, sources, nodes + 1);
+	if (sync_one_node(q, init, c.id_base, nodes, count, NULL, 0))
 		return "share_failed";
 	send_ok(q);
 	return NULL;
@@ -1477,8 +1501,20 @@ static const char *handle_usb_unshare(struct request *q)
 	int held = find_node_holders(q->s, holders, HOLDERS_MAX);
 	const char *holder = find_holder_name(q, holders, held, path);
 	if (!error && holder && !strcmp(holder, c.name)) {
-		const char *detach[] = { path };
-		if (sync_one_node(q, init, c.id_base, NULL, 0, detach, 1))
+		static struct node_set children;
+		struct usb_device d;
+		const char *detach[1 + NODES_MAX] = { path };
+		int count = 1;
+		children.count = 0;
+		/* Its serial ports and HID raw nodes too; once it is unplugged, the watcher detaches them (nodes.h). */
+		if (!find_usb_device(q->s->env, (int)bus, (int)dev, &d))
+			list_usb_child_nodes(q->s->env, &d, &children);
+		for (int i = 0; i < children.count; i++) {
+			const char *child_holder = find_holder_name(q, holders, held, children.paths[i]);
+			if (child_holder && !strcmp(child_holder, c.name))
+				detach[count++] = children.paths[i];
+		}
+		if (sync_one_node(q, init, c.id_base, NULL, 0, detach, count))
 			return "share_failed";
 	}
 	send_ok(q);
@@ -1838,7 +1874,7 @@ static const char *handle_import(struct request *q)
 	return NULL;
 }
 
-/* ---- features: controllers, KVM and the VPN ---------------------------------------------- */
+/* ---- features: controllers, KVM, other host devices and the VPN --------------------------- */
 
 static void write_features(struct jw *w, const struct sys_env *env, const struct pc_features *f)
 {
@@ -1846,12 +1882,16 @@ static void write_features(struct jw *w, const struct sys_env *env, const struct
 	jw_key_bool(w, "gamepads", f->gamepads);
 	jw_key_bool(w, "kvm", f->kvm);
 	jw_key_bool(w, "screen_reader", f->screen_reader);
+	jw_key_bool(w, "kfd", f->kfd);
+	jw_key_bool(w, "uinput", f->uinput);
+	jw_key_bool(w, "tun", f->tun);
 	jw_key_string(w, "vpn", f->vpn_follow ? "follow" : "bypass");
 	jw_key_bool(w, "kvm_available", has_host_kvm(env));
+	jw_key_bool(w, "kfd_available", has_host_kfd(env));
 	jw_key_int(w, "gamepad_nodes", list_gamepad_nodes(env, &pads));
 }
 
-/* The running containers show the controllers and /dev/kvm the switches now allow. */
+/* The running containers show the controllers and the nodes the switches now allow. */
 static void sync_running_devices(const struct request *q, const struct pc_features *f)
 {
 	struct container list[CONTAINERS_MAX];
@@ -1865,7 +1905,11 @@ static void sync_running_devices(const struct request *q, const struct pc_featur
 
 static int has_feature_members(const struct json *j)
 {
-	return json_find(j, "gamepads") || json_find(j, "kvm") || json_find(j, "vpn") || json_find(j, "screen_reader");
+	static const char *const KEYS[] = { "gamepads", "kvm", "vpn", "screen_reader", "kfd", "uinput", "tun" };
+	for (size_t i = 0; i < sizeof KEYS / sizeof *KEYS; i++)
+		if (json_find(j, KEYS[i]))
+			return 1;
+	return 0;
 }
 
 static const char *handle_features(struct request *q)
@@ -1876,7 +1920,7 @@ static const char *handle_features(struct request *q)
 	read_features(path, &f);
 	if (has_feature_members(q->j)) {
 		if (merge_features(&f, q->j))
-			return fail(q, "bad_request", "gamepads, kvm and screen_reader are true or false, vpn is follow or bypass");
+			return fail(q, "bad_request", "gamepads, kvm, screen_reader, kfd, uinput and tun are true or false, vpn is follow or bypass");
 		snprintf(path, sizeof path, "%s/%u", q->s->env->data_root, q->user);
 		if (make_dirs(path, 0711))
 			return "io";

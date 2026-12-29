@@ -16,9 +16,37 @@
 #define BTN_GAMEPAD_LAST 0x13fu
 #define INPUT_PREFIX "/dev/input/"
 #define KVM_PATH "/dev/kvm"
+#define KFD_PATH "/dev/kfd"
 #define CAPS_MAX 512
 #define ATTACH_MAX 24 /* one sync_nodes batch holds 32 */
 #define SOURCE_MAX 256
+
+static int wants_kvm(const struct pc_features *f) { return f->kvm; }
+static int wants_kfd(const struct pc_features *f) { return f->kfd; }
+static int wants_uinput(const struct pc_features *f) { return f->uinput; }
+static int wants_tun(const struct pc_features *f) { return f->tun; }
+
+/* One node per switch: where the container shows it, where the host has it (below env->dev), and the switch. ueventd
+ * names a misc device after its sysfs folder, so Android's TUN node is /dev/tun, while programs open /dev/net/tun. */
+static const struct {
+	const char *target;
+	const char *source;
+	int (*is_wanted)(const struct pc_features *f);
+} SWITCH_NODES[] = {
+	{ KVM_PATH, "/kvm", wants_kvm },
+	{ KFD_PATH, "/kfd", wants_kfd },
+	{ "/dev/uinput", "/uinput", wants_uinput },
+	{ "/dev/net/tun", "/tun", wants_tun },
+};
+#define SWITCH_NODE_COUNT (sizeof SWITCH_NODES / sizeof *SWITCH_NODES)
+
+static int is_switch_node(const char *path)
+{
+	for (size_t i = 0; i < SWITCH_NODE_COUNT; i++)
+		if (!strcmp(path, SWITCH_NODES[i].target))
+			return 1;
+	return 0;
+}
 
 int has_key_bit(const char *caps, unsigned bit)
 {
@@ -57,7 +85,7 @@ static int is_input_leaf(const char *name)
 
 int is_host_node(const char *path)
 {
-	return !strcmp(path, KVM_PATH) || (!strncmp(path, INPUT_PREFIX, strlen(INPUT_PREFIX)) && is_input_leaf(path + strlen(INPUT_PREFIX)));
+	return is_switch_node(path) || (!strncmp(path, INPUT_PREFIX, strlen(INPUT_PREFIX)) && is_input_leaf(path + strlen(INPUT_PREFIX)));
 }
 
 /* ---- the host ---------------------------------------------------------------------------- */
@@ -76,9 +104,22 @@ static int has_node(const struct node_set *set, const char *path)
 	return 0;
 }
 
+/* The host's node of a path inside the container: the same below /dev, but for the switches' own names. */
 static void build_source(const struct sys_env *env, const char *path, char *out, size_t cap)
 {
+	for (size_t i = 0; i < SWITCH_NODE_COUNT; i++)
+		if (!strcmp(path, SWITCH_NODES[i].target)) {
+			snprintf(out, cap, "%s%s", env->dev, SWITCH_NODES[i].source);
+			return;
+		}
 	snprintf(out, cap, "%s%s", env->dev, path + 4);
+}
+
+static int has_host_node(const struct sys_env *env, const char *path)
+{
+	char source[SOURCE_MAX];
+	build_source(env, path, source, sizeof source);
+	return !access(source, F_OK);
 }
 
 static int has_gamepad_keys(const char *dir)
@@ -125,12 +166,9 @@ int list_gamepad_nodes(const struct sys_env *env, struct node_set *out)
 	return out->count;
 }
 
-int has_host_kvm(const struct sys_env *env)
-{
-	char source[SOURCE_MAX];
-	build_source(env, KVM_PATH, source, sizeof source);
-	return !access(source, F_OK);
-}
+int has_host_kvm(const struct sys_env *env) { return has_host_node(env, KVM_PATH); }
+
+int has_host_kfd(const struct sys_env *env) { return has_host_node(env, KFD_PATH); }
 
 void read_host_node_mounts(const char *mountinfo, struct node_set *out)
 {
@@ -161,8 +199,9 @@ static void build_want(const struct sys_env *env, const struct pc_features *f, s
 	want->count = 0;
 	if (f->gamepads)
 		list_gamepad_nodes(env, want);
-	if (f->kvm && has_host_kvm(env))
-		add_node(want, KVM_PATH);
+	for (size_t i = 0; i < SWITCH_NODE_COUNT; i++)
+		if (SWITCH_NODES[i].is_wanted(f) && has_host_node(env, SWITCH_NODES[i].target))
+			add_node(want, SWITCH_NODES[i].target);
 }
 
 /* A node the container shows that the host removed is detached; one the person wants and the container lacks

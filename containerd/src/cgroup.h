@@ -10,6 +10,31 @@ struct cgroup_stats {
 	unsigned long long memory_bytes, cpu_usec, pids;
 };
 
+/*
+ * Who goes first when memory runs out (README, "Memory"). Every process of a container gets this oom_score_adj, the
+ * one of Android's background services (SERVICE_B_ADJ): the kernel's OOM killer takes Linux programs before Android's
+ * previous, home, perceptible and visible apps, and after its cached ones. Without it they inherit init's -1000 and
+ * are never chosen, so Android's own apps and the compositor die in their place.
+ */
+#define CONTAINER_OOM_SCORE_ADJ 800
+
+/* memory.high (above it the group's programs are slowed down and reclaimed) and memory.max (above it the kernel kills
+ * the group's biggest program) for the containers. */
+struct memory_limits {
+	unsigned long long high, max;
+};
+
+/* Linux programs together may use the RAM but what Android keeps: a quarter of it, at least 1.5 GiB and at most 4 GiB,
+ * before memory.high; half of that before memory.max. A machine with less than that keeps half and three quarters. */
+void build_memory_limits(unsigned long long total_bytes, struct memory_limits *out);
+/* MemTotal of a /proc/meminfo text, in bytes; -1 when it has none. */
+int parse_mem_total(const char *meminfo, unsigned long long *bytes);
+/* memory.high and memory.max of the group, from the RAM in <proc>/meminfo. Only into a real cgroup: nothing is made
+ * where the files do not exist (host trials, a kernel without the memory controller). */
+void apply_memory_limits(const char *cgroup_dir, const char *proc);
+/* The calling process's oom_score_adj (its children inherit it); -1 when it cannot be written. */
+int set_oom_score_adj(int value);
+
 void build_cgroup_dir(const char *cgroup_root, unsigned user, const char *name, char *out, size_t cap);
 /* usage_usec of a cpu.stat text. */
 int parse_cpu_usage(const char *text, unsigned long long *usec);

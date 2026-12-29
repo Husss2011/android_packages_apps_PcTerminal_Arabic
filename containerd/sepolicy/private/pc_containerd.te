@@ -40,6 +40,10 @@ allow pc_containerd self:capability { chown fowner };
 allow pc_containerd { input_device kvm_device }:dir { search getattr };
 # /dev/kvm is crosvm's alone (crosvm.te neverallow): its getattr runs while SELinux is permissive.
 allow pc_containerd input_device:chr_file getattr;
+# The opt-in /dev/uinput (uhid_device) and /dev/tun (tun_device), and the serial ports (usb_serial_device) and HID raw
+# nodes (hidraw_device) of a shared USB device, cloned the same way. AOSP's neverallows on these name only untrusted
+# apps. /dev/kfd has no label of its own (device): its getattr runs while SELinux is permissive.
+allow pc_containerd { uhid_device tun_device usb_serial_device hidraw_device }:chr_file getattr;
 
 # Screen casts (PcWayland's BRIDGE.md, "The cast socket"): PcWayland (system_app) sends pc-portal one end of a
 # SOCK_SEQPACKET socketpair it made, which pc-screencast then reads and writes, and sends on it the dmabufs of the

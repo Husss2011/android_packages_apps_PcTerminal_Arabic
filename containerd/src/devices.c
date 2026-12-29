@@ -44,6 +44,24 @@ void build_usb_node_path(int bus, int dev, char *out, size_t cap)
 	snprintf(out, cap, USB_NODE_PREFIX "%03d/%03d", bus, dev);
 }
 
+static const char *const CHILD_PREFIXES[] = { "ttyUSB", "ttyACM", "hidraw" };
+
+int is_usb_child_name(const char *name)
+{
+	for (size_t i = 0; i < sizeof CHILD_PREFIXES / sizeof *CHILD_PREFIXES; i++) {
+		size_t len = strlen(CHILD_PREFIXES[i]);
+		size_t digits = strncmp(name, CHILD_PREFIXES[i], len) ? 0 : count_run(name + len, is_digit, 3);
+		if (digits >= 1 && digits <= 3 && !name[len + digits])
+			return 1;
+	}
+	return 0;
+}
+
+int is_usb_child_node(const char *path)
+{
+	return !strncmp(path, "/dev/", 5) && is_usb_child_name(path + 5);
+}
+
 static int is_usb_node(const char *path)
 {
 	size_t prefix = strlen(USB_NODE_PREFIX);
@@ -276,6 +294,49 @@ int is_disk_of_device(const struct usb_disk *disk, const struct usb_device *devi
 	return !strncmp(disk->syspath, device->syspath, len) && disk->syspath[len] == '/';
 }
 
+/* Interface folder, the usb-serial port's folder, its tty class folder, the node's: hidraw sits below the HID device of
+ * the interface (1-2:1.0/0003:046D:C52B.0001/hidraw/hidraw0). */
+#define CHILD_DEPTH_MAX 4
+
+static void add_child_node(const struct sys_env *env, const char *name, struct node_set *out)
+{
+	char path[NODE_PATH_MAX], source[PATH_MAX];
+	snprintf(path, sizeof path, "/dev/%.30s", name);
+	snprintf(source, sizeof source, "%s/%.30s", env->dev, name);
+	for (int i = 0; i < out->count; i++)
+		if (!strcmp(out->paths[i], path))
+			return;
+	if (out->count < NODES_MAX && !access(source, F_OK))
+		snprintf(out->paths[out->count++], NODE_PATH_MAX, "%s", path);
+}
+
+/* The folders below dir, links not followed (sysfs links up to the driver and the subsystem); a node's folder has
+ * the node's name and a dev attribute. */
+static void find_child_nodes(const struct sys_env *env, const char *dir, int depth, struct node_set *out)
+{
+	char path[PATH_MAX], dev[PATH_MAX + 8];
+	DIR *d = depth > CHILD_DEPTH_MAX ? NULL : opendir(dir);
+	for (struct dirent *e; d && (e = readdir(d));) {
+		if (e->d_type != DT_DIR || e->d_name[0] == '.')
+			continue;
+		snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
+		snprintf(dev, sizeof dev, "%s/dev", path);
+		if (is_usb_child_name(e->d_name) && !access(dev, F_OK))
+			add_child_node(env, e->d_name, out);
+		find_child_nodes(env, path, depth + 1, out);
+	}
+	if (d)
+		closedir(d);
+}
+
+int list_usb_child_nodes(const struct sys_env *env, const struct usb_device *device, struct node_set *out)
+{
+	out->count = 0;
+	if (env->sys && *device->syspath)
+		find_child_nodes(env, device->syspath, 1, out);
+	return out->count;
+}
+
 /* ---- mount tables ----------------------------------------------------------------------- */
 
 int read_host_mountinfo(const struct sys_env *env, char *out, size_t cap)
@@ -352,7 +413,7 @@ void read_node_mounts(const char *mountinfo, struct node_set *out)
 		if (!point || (size_t)(end - point) >= sizeof path)
 			continue;
 		snprintf(path, sizeof path, "%.*s", (int)(end - point), point);
-		if ((is_usb_node(path) || is_block_node(path)) && out->count < NODES_MAX && !has_node(out, path))
+		if ((is_usb_node(path) || is_block_node(path) || is_usb_child_node(path)) && out->count < NODES_MAX && !has_node(out, path))
 			snprintf(out->paths[out->count++], NODE_PATH_MAX, "%s", path);
 	}
 }

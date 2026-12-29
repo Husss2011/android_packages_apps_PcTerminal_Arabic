@@ -38,7 +38,8 @@ struct usb_disk {
 	struct disk_part parts[DISK_PARTS_MAX];
 };
 
-/* The device nodes a container holds: /dev/bus/usb/BBB/DDD and /dev/sdX, /dev/sdXN. */
+/* The device nodes a container holds: /dev/bus/usb/BBB/DDD and /dev/sdX, /dev/sdXN, and the serial ports and HID raw
+ * nodes of a shared USB device (/dev/ttyUSBN, /dev/ttyACMN, /dev/hidrawN). */
 struct node_set {
 	int count;
 	char paths[NODES_MAX][NODE_PATH_MAX];
@@ -50,6 +51,10 @@ int is_disk_name(const char *name);
 int is_part_name(const char *name);
 /* "/dev/bus/usb/001/004" */
 void build_usb_node_path(int bus, int dev, char *out, size_t cap);
+/* ttyUSB, ttyACM or hidraw followed by one to three digits: a node of a USB device's interface. */
+int is_usb_child_name(const char *name);
+/* "/dev/ttyUSB0", "/dev/ttyACM1", "/dev/hidraw2" */
+int is_usb_child_node(const char *path);
 
 /* The USB devices that are not hubs, sorted by bus and address; their number. */
 int list_usb_devices(const struct sys_env *env, struct usb_device *out, int max);
@@ -59,6 +64,9 @@ int list_usb_disks(const struct sys_env *env, struct usb_disk *out, int max);
 int find_usb_disk(const struct sys_env *env, const char *name, struct usb_disk *out);
 /* The disk sits below the device in sysfs. */
 int is_disk_of_device(const struct usb_disk *disk, const struct usb_device *device);
+/* The serial ports and HID raw nodes of the device's interfaces that the host's /dev has (README, "USB devices and
+ * drives"): they go with the device to the container that it is shared with. Their number. */
+int list_usb_child_nodes(const struct sys_env *env, const struct usb_device *device, struct node_set *out);
 
 /* The mount table (a /proc/<pid>/mountinfo text) of the daemon, or of the container whose init is pid. */
 int read_host_mountinfo(const struct sys_env *env, char *out, size_t cap);

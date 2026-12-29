@@ -10,3 +10,6 @@ service pc_containerd /system_ext/bin/pc-containerd
     group root system
     # Any user's system app connects (HSUM: user 10's gid is not system); pc-containerd checks the uid.
     socket pc-containerd stream 0666 root system
+    # Kept alive under memory pressure (it serves every terminal and the compositor), but not with init's -1000 that
+    # its children would inherit: the containers' processes set their own (cgroup.h, CONTAINER_OOM_SCORE_ADJ).
+    oom_score_adjust -900

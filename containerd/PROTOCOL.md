@@ -246,10 +246,11 @@ not valid; nothing is stored), `io`.
 
 ### `features`
 
-`{"id":30,"cmd":"features","gamepads":true,"kvm":true,"vpn":"follow","screen_reader":false}` ->
-`{"id":30,"ok":true,"gamepads":true,"kvm":true,"vpn":"follow","screen_reader":false,"kvm_available":true,"gamepad_nodes":2}`
+`{"id":30,"cmd":"features","gamepads":true,"kvm":true,"vpn":"follow","screen_reader":false,"kfd":false,"uinput":false,"tun":false}` ->
+`{"id":30,"ok":true,"gamepads":true,"kvm":true,"screen_reader":false,"kfd":false,"uinput":false,"tun":false,"vpn":"follow","kvm_available":true,"kfd_available":false,"gamepad_nodes":2}`
 
-The switches of the caller's containers (README, "Gamepads, KVM and the VPN"), all on by default. Every member of
+The switches of the caller's containers (README, "Gamepads, KVM and the VPN"): `gamepads`, `kvm` and `vpn` on by
+default, `screen_reader`, `kfd`, `uinput` and `tun` off. Every member of
 the request is optional: without any, the reply only reads them. `gamepads` shows the host's game controllers
 (`/dev/input/eventN` and `/dev/input/jsN` of the input devices that have a joystick or gamepad button) in every
 running container, and `kvm` shows `/dev/kvm`, each as an id-mapped clone owned by the container's user. They are
@@ -258,7 +259,10 @@ at once, `start` and the watcher do it for the others, and a controller that is 
 within a moment. `vpn` is `follow` or `bypass` (see `network`). `screen_reader` (off by default, unlike the others) starts Orca with
 each container's session, from the next start or exec of the container on (PcWayland's `a11y` bridge service gives
 it its keys). `kvm_available` is whether the host has
-`/dev/kvm`; `gamepad_nodes` how many controller nodes it has now. Errors: `bad_request`, `io`.
+`/dev/kvm`; `gamepad_nodes` how many controller nodes it has now. `kfd` shows `/dev/kfd` (ROCm on AMD GPUs;
+`kfd_available` says whether the host has it), `uinput` `/dev/uinput` (virtual input devices, which Android gets too) and
+`tun` `/dev/net/tun` (Android's `/dev/tun`; it only works in a network namespace the container makes itself, as podman's
+pasta does), the same way as `kvm`. Errors: `bad_request`, `io`.
 
 ### `export`
 
@@ -420,8 +424,10 @@ The USB devices of the machine (hubs left out) that a container can be given.
 
 Gives the whole USB device to a running container, as the node `/dev/bus/usb/BBB/DDD` at the same path, so libusb
 programs (flashrom, Arduino and phone tools) work in it. The container's user (uid 1000) opens it read and
-write; no other node is given, and the node on the host keeps its owner and mode (the container gets an
-id-mapped clone of the node's mount, which the daemon detaches to take it back).
+write. The serial ports (`/dev/ttyUSBN`, `/dev/ttyACMN`) and HID raw nodes (`/dev/hidrawN`) of the device's interfaces
+that the host has go with it, at the same paths (Arduino's upload, esptool, minicom, FIDO2 keys in a browser); no other
+node is given, and the nodes on the host keep their owner and mode (the container gets an id-mapped clone of each
+node's mount, which the daemon detaches to take it back).
 
 `{"id":13,"cmd":"usb_share","name":"debian","bus":1,"dev":4}` -> `{"id":13,"ok":true}`
 
@@ -435,7 +441,8 @@ file system of one of its disks mounted: use `disk_share` after Android let go o
 
 `{"id":14,"cmd":"usb_unshare","name":"debian","bus":1,"dev":4}` -> `{"id":14,"ok":true}`
 
-Removes the node from the container. Succeeds when the container does not hold it. Errors: `not_found`,
+Removes the node, and the serial ports and HID raw nodes that came with it, from the container. Succeeds when the
+container does not hold it. Errors: `not_found`,
 `share_failed`, `bad_request`.
 
 ### `disk_list`
