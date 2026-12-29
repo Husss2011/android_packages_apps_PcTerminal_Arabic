@@ -32,7 +32,6 @@ allow pc_containerd pc_linux_data_file:lnk_file create_lnk_file_perms;
 
 # Loopback SSH server (sshd / dropbear) for Google Antigravity.
 net_domain(pc_containerd)
-allow pc_containerd port:tcp_socket name_bind;
 
 # /data/misc/pc-wayland/<user> (server.c, prepare_wayland_dir): the daemon makes the folder, gives it to the user's
 # system uid (chown, so fowner for the chmod after it) and bind-mounts it at /run/pc-wayland of the container.

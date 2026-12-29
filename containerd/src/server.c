@@ -2155,6 +2155,16 @@ static int has_feature_members(const struct json *j)
 	return 0;
 }
 
+/* Ends the Antigravity SSH server of a running container: switched off, moved to another container or port. */
+static void stop_antigravity_in(struct request *q, const struct container *c)
+{
+	struct session_target t;
+	if (build_session_target(q, c, &t))
+		stop_antigravity_ssh(&t);
+	if (t.root_fd >= 0)
+		close(t.root_fd);
+}
+
 static const char *handle_features(struct request *q)
 {
 	struct pc_features f;
@@ -2177,14 +2187,9 @@ static const char *handle_features(struct request *q)
 			apply_network_policy(q->s->env, q->s->ops, q->user, &f, -1);
 		if (json_find(q->j, "antigravity") && strcmp(prev_antigravity, f.antigravity)) {
 			struct container c;
-			struct session_target t;
 			if (*prev_antigravity && !find_container(&q->st, q->user, prev_antigravity, &c) &&
-			    find_running_init(q, c.name) > 0 && !q->s->env->is_rootless) {
-				if (build_session_target(q, &c, &t))
-					stop_antigravity_ssh(&t);
-				if (t.root_fd >= 0)
-					close(t.root_fd);
-			}
+			    find_running_init(q, c.name) > 0 && !q->s->env->is_rootless)
+				stop_antigravity_in(q, &c);
 			if (*f.antigravity && !find_container(&q->st, q->user, f.antigravity, &c) && find_running_init(q, c.name) > 0)
 				start_user_session(q, &c, 0);
 		}
@@ -2519,20 +2524,13 @@ static const char *handle_antigravity(struct request *q)
 	}
 
 	int is_new = find_running_init(q, c.name) < 0;
-	if (is_new) {
-		error = start_container(q, &c, resolv);
-		if (error)
-			return error;
-	} else {
+	error = is_new ? start_container(q, &c, resolv) : NULL;
+	if (error)
+		return error;
+	if (!is_new)
 		refresh_resolv(q, &c, resolv);
-		if (port_changed && !q->s->env->is_rootless) {
-			struct session_target t;
-			if (build_session_target(q, &c, &t))
-				stop_antigravity_ssh(&t);
-			if (t.root_fd >= 0)
-				close(t.root_fd);
-		}
-	}
+	if (!is_new && port_changed && !q->s->env->is_rootless)
+		stop_antigravity_in(q, &c);
 	start_user_session(q, &c, is_new);
 	struct jw w;
 	begin_reply(q, &w);

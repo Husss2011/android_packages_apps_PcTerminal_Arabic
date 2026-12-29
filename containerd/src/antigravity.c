@@ -104,10 +104,8 @@ int build_antigravity_sshd_config(const char *user, int port, char *out, size_t 
 {
 	char allow[128];
 	int listen_port = port > 0 ? port : ANTIGRAVITY_SSH_PORT_DEFAULT;
-	if (user && *user && strcmp(user, ANTIGRAVITY_USER))
-		snprintf(allow, sizeof allow, "%s %s", ANTIGRAVITY_USER, user);
-	else
-		snprintf(allow, sizeof allow, "%s", ANTIGRAVITY_USER);
+	int is_other_user = user && *user && strcmp(user, ANTIGRAVITY_USER);
+	snprintf(allow, sizeof allow, "%s%s%s", ANTIGRAVITY_USER, is_other_user ? " " : "", is_other_user ? user : "");
 	int n = snprintf(out, cap,
 			 "# pc-containerd writes this file for Google Antigravity (README, \"Antigravity\").\n"
 			 "Port %d\n"
@@ -251,11 +249,9 @@ static void ensure_droid_in_root(const struct session_target *t)
 	if (sudoers >= 0) {
 		struct stat st;
 		if (!fstat(sudoers, &st) && S_ISDIR(st.st_mode)) {
-			if (strcmp(user, ANTIGRAVITY_USER))
-				snprintf(rule, sizeof rule, "%s ALL=(ALL:ALL) NOPASSWD: ALL\n%s ALL=(ALL:ALL) NOPASSWD: ALL\n", user,
-					 ANTIGRAVITY_USER);
-			else
-				snprintf(rule, sizeof rule, "%s ALL=(ALL:ALL) NOPASSWD: ALL\n", user);
+			int is_droid = !strcmp(user, ANTIGRAVITY_USER);
+			snprintf(rule, sizeof rule, "%s ALL=(ALL:ALL) NOPASSWD: ALL\n%s%s", user, is_droid ? "" : ANTIGRAVITY_USER,
+				 is_droid ? "" : " ALL=(ALL:ALL) NOPASSWD: ALL\n");
 			write_root_file(t, "etc/sudoers.d/pc-containerd", rule, 0440, t->id_base);
 		}
 		close(sudoers);
