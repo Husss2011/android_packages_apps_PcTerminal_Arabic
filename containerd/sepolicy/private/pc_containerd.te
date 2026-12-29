@@ -28,7 +28,7 @@ allow pc_containerd { block_device vold_device }:blk_file getattr;
 allow pc_containerd self:netlink_kobject_uevent_socket { create bind read setopt getopt };
 allow pc_containerd pc_linux_data_file:dir create_dir_perms;
 allow pc_containerd pc_linux_data_file:file create_file_perms;
-allow pc_containerd pc_linux_data_file:lnk_file create_lnk_file_perms;
+allow pc_containerd pc_linux_data_file:lnk_file { create read getattr setattr unlink rename };
 
 # Loopback SSH server (sshd / dropbear) for Google Antigravity.
 net_domain(pc_containerd)
