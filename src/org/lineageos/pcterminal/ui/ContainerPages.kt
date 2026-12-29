@@ -45,6 +45,7 @@ import org.lineageos.pcterminal.Usage
 import org.lineageos.pcterminal.core.Container
 import org.lineageos.pcterminal.core.ContainerError
 import org.lineageos.pcterminal.core.ContainerState
+import org.lineageos.pcterminal.core.DeviceClasses
 import org.lineageos.pcterminal.core.Formats
 import org.lineageos.pcterminal.core.MicrophoneChoice
 import org.lineageos.pcterminal.core.Names
@@ -204,6 +205,7 @@ private fun ManageCard(
                 }
                 Switch(checked = container.isSystemd, onCheckedChange = { viewModel.setSystemd(container.name, it) }, enabled = !isBusy)
             }
+            DeviceClassRows(container, isBusy, viewModel)
         }
     }
 }
@@ -224,6 +226,36 @@ private fun MicrophoneRow(container: Container, isBusy: Boolean, viewModel: Term
                 selected = container.microphone == choice,
                 onClick = { viewModel.setMicrophone(container.name, choice) },
                 label = { Text(stringResource(label)) },
+                enabled = !isBusy,
+            )
+        }
+    }
+}
+
+private val DEVICE_CLASS_LABELS: Map<String, Int> = mapOf(
+    "gpu" to R.string.device_class_gpu,
+    "kfd" to R.string.device_class_kfd,
+    "kvm" to R.string.device_class_kvm,
+    "usb" to R.string.device_class_usb,
+    "serial" to R.string.device_class_serial,
+    "hidraw" to R.string.device_class_hidraw,
+    "input" to R.string.device_class_input,
+    "uinput" to R.string.device_class_uinput,
+    "tun" to R.string.device_class_tun,
+    "camera" to R.string.device_class_camera,
+    DeviceClasses.ALSA to R.string.device_class_alsa,
+)
+
+/** One switch per class of host devices the container gets (README, "Devices"). */
+@Composable
+private fun DeviceClassRows(container: Container, isBusy: Boolean, viewModel: TerminalViewModel) {
+    Text(stringResource(R.string.device_classes_heading), style = MaterialTheme.typography.titleSmall)
+    DeviceClasses.ALL.forEach { deviceClass ->
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(DEVICE_CLASS_LABELS.getValue(deviceClass)), Modifier.weight(1f))
+            Switch(
+                checked = container.hasDeviceClass(deviceClass),
+                onCheckedChange = { viewModel.setDeviceClass(container.name, deviceClass, it) },
                 enabled = !isBusy,
             )
         }

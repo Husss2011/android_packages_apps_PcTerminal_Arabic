@@ -51,14 +51,23 @@ static int clone_node(const struct media_spec *spec, const char *source)
 	return failed ? -1 : tree;
 }
 
-/* The container's tmpfs only takes files of an id it has: made as the root of its range. */
+/* The container's tmpfs only takes files of an id it has: made as the root of its range. A file already there (a node
+ * of the host's /dev/snd or /dev/dri, bound whole at the start) is taken as it is, by O_PATH: opening a device node
+ * for writing would open the device. */
 static int make_target(int root, unsigned id_base, const char *rel)
 {
 	char base[NAME_MAX + 1];
-	int target = -1;
 	set_fs_ids(id_base);
 	int dir = open_parent_in_root(root, rel, base, sizeof base, NULL, NULL);
-	int file = dir >= 0 ? openat(dir, base, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600) : -1;
+	int target = dir >= 0 ? openat(dir, base, O_PATH | O_NOFOLLOW | O_CLOEXEC) : -1;
+	struct stat st;
+	if (target >= 0 && (fstat(target, &st) || S_ISLNK(st.st_mode) || S_ISDIR(st.st_mode))) {
+		close(target);
+		set_fs_ids(0);
+		close(dir);
+		return -1;
+	}
+	int file = dir >= 0 && target < 0 ? openat(dir, base, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600) : -1;
 	if (file >= 0) {
 		close(file);
 		target = openat(dir, base, O_PATH | O_NOFOLLOW | O_CLOEXEC);
@@ -104,7 +113,9 @@ static void detach_node(int root, const char *rel)
 	int dir = open_parent(root, rel, base, sizeof base);
 	if (dir < 0)
 		return;
-	if (!fchdir(dir) && !umount2(base, MNT_DETACH | UMOUNT_NOFOLLOW))
+	struct stat st;
+	/* Only the empty file make_target made: under a bound folder of the host's /dev the file is the host's node. */
+	if (!fchdir(dir) && !umount2(base, MNT_DETACH | UMOUNT_NOFOLLOW) && !fstatat(dir, base, &st, AT_SYMLINK_NOFOLLOW) && S_ISREG(st.st_mode))
 		unlinkat(dir, base, 0);
 	close(dir);
 }
@@ -131,20 +142,23 @@ static void run_nodes_child(const struct media_spec *spec, const struct node_spe
 int linux_sync_nodes(const struct sys_env *env, const struct media_spec *spec, const struct node_spec *attach, int attach_count,
 		     const char *const *detach, int detach_count)
 {
-	int trees[NODES_BATCH_MAX], status = 0, failed = 0;
+	int trees[NODES_BATCH_MAX], status = 0, failed = 0, has_work = detach_count > 0;
 	if (env->is_rootless)
 		return -1;
 	if (attach_count > NODES_BATCH_MAX)
 		return -1;
+	/* A node that cannot be cloned (gone meanwhile) fails the call but not the others of the batch. */
 	for (int i = 0; i < attach_count; i++) {
 		trees[i] = clone_node(spec, attach[i].source);
 		failed |= trees[i] < 0;
+		has_work |= trees[i] >= 0;
 	}
-	pid_t child = failed && !detach_count ? -1 : fork();
+	pid_t child = has_work ? fork() : -1;
 	if (child == 0)
 		run_nodes_child(spec, attach, trees, attach_count, detach, detach_count);
 	for (int i = 0; i < attach_count; i++)
 		if (trees[i] >= 0)
 			close(trees[i]);
-	return child < 0 || waitpid(child, &status, 0) < 0 || status ? -1 : 0;
+	int is_waited = child > 0 && waitpid(child, &status, 0) == child;
+	return failed || !is_waited || status ? -1 : 0;
 }

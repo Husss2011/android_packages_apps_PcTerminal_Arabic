@@ -178,6 +178,11 @@ static void write_container(struct jw *w, const struct container *c, int running
 	jw_key_bool(w, "own_home", c->own_home);
 	jw_key_string(w, "microphone", *c->microphone ? c->microphone : MICROPHONE_DEFAULT);
 	jw_key_bool(w, "systemd", c->use_systemd);
+	jw_key(w, "devices");
+	jw_begin_object(w);
+	for (int i = 0; i < DEVICE_CLASS_COUNT; i++)
+		jw_key_bool(w, DEVICE_CLASS_NAMES[i], c->devices.is_on[i]);
+	jw_end_object(w);
 	jw_key_string(w, "user", c->user);
 	jw_key_string(w, "state", running ? "running" : "stopped");
 	jw_end_object(w);
@@ -320,7 +325,7 @@ static const char *start_container(struct request *q, const struct container *c,
 	char own_home[PATH_MAX];
 	const struct sys_env *env = q->s->env;
 	struct plan_input in = { env->dev, env->media_root, env->wayland_root, q->user, c->user, env->x11_bundle, env->external_root != NULL,
-				 env->system_fonts, env->product_fonts, NULL };
+				 env->system_fonts, env->product_fonts, NULL, !c->devices.is_on[DEVICE_GPU] };
 	if (c->own_home) {
 		prepare_own_home(q, c);
 		build_own_home_path(env->media_root, q->user, c->name, own_home, sizeof own_home);
@@ -350,7 +355,7 @@ static const char *start_container(struct request *q, const struct container *c,
 	}
 	struct pc_features features;
 	read_user_features(env, q->user, &features);
-	sync_host_devices(env, q->s->ops, pid, c->id_base, &features);
+	sync_host_devices(env, q->s->ops, pid, c->id_base, &features, &c->devices);
 	return NULL;
 }
 
@@ -487,6 +492,7 @@ static const char *check_create(struct request *q, struct container *c)
 	if (q->fd < 0)
 		return "no_fd";
 	*c = (struct container){ .created = (long long)time(NULL), .id_base = find_host_id_base(q->user) };
+	init_device_classes(&c->devices);
 	snprintf(c->name, sizeof c->name, "%s", name);
 	snprintf(c->distro, sizeof c->distro, "%s", distro);
 	snprintf(c->release, sizeof c->release, "%s", release);
@@ -1528,6 +1534,15 @@ static const char *find_holder_name(const struct request *q, const struct node_h
 	return NULL;
 }
 
+/* The container of this user holds the node (other containers may hold it too). */
+static int is_held_by(const struct request *q, const struct node_holder *holders, int count, const char *name, const char *path)
+{
+	for (int i = 0; i < count; i++)
+		if (holders[i].user == q->user && !strcmp(holders[i].container, name) && !strcmp(holders[i].path, path))
+			return 1;
+	return 0;
+}
+
 static int is_node_held(const struct node_holder *holders, int count, const char *path)
 {
 	for (int i = 0; i < count; i++)
@@ -1607,7 +1622,9 @@ static const char *handle_usb_list(struct request *q)
 		jw_key_string(&w, "name", devices[i].name);
 		jw_key_bool(&w, "storage", devices[i].is_storage);
 		jw_key_bool(&w, "android_mounted", is_device_in_use(q->s->env, &devices[i], mountinfo));
-		jw_key_string_or_null(&w, "container", find_holder_name(q, holders, held, path));
+		/* Any device but storage is every container's with the USB class on (README, "Devices"): no single holder. */
+		jw_key_string_or_null(&w, "container", devices[i].is_storage ? find_holder_name(q, holders, held, path) : NULL);
+		jw_key_bool(&w, "automatic", !devices[i].is_storage);
 		jw_end_object(&w);
 	}
 	jw_end_array(&w);
@@ -1650,23 +1667,27 @@ static const char *handle_usb_share(struct request *q)
 		return error;
 	if (read_usb_address(q, &bus, &dev))
 		return fail(q, "bad_request", "bus and dev are numbers from 1 to 999");
+	/* The container's USB class is off (README, "Devices"): the watcher would take the node away again. */
+	if (!c.devices.is_on[DEVICE_USB])
+		return "disabled";
 	if (find_usb_device(q->s->env, (int)bus, (int)dev, &d))
 		return "no_device";
 	build_usb_node_path(d.bus, d.dev, path, sizeof path);
 	snprintf(source, sizeof source, "%s%s", q->s->env->dev, path + 4);
 	int held = find_node_holders(q->s, holders, HOLDERS_MAX);
-	const char *holder = find_holder_name(q, holders, held, path);
-	if (holder && !strcmp(holder, c.name)) {
+	if (is_held_by(q, holders, held, c.name, path)) {
 		send_ok(q);
 		return NULL;
 	}
-	/* Android's file systems and the containers' disks are not to be shared from under their owners. */
+	/* Android's file systems and the containers' disks are not to be shared from under their owners. Any other
+	 * device is every container's already (the USB class), so only a storage device is one container's at a time. */
 	if (read_host_mountinfo(q->s->env, mountinfo, sizeof mountinfo))
 		mountinfo[0] = 0;
-	if (is_node_held(holders, held, path) || is_device_in_use(q->s->env, &d, mountinfo) || is_device_disk_held(q->s->env, &d, holders, held))
+	if ((d.is_storage && is_node_held(holders, held, path)) || is_device_in_use(q->s->env, &d, mountinfo) ||
+	    is_device_disk_held(q->s->env, &d, holders, held))
 		return "busy";
 	static struct node_set children;
-	static char sources[NODES_MAX][PATH_MAX];
+	static char sources[USB_CHILDREN_MAX][PATH_MAX];
 	struct node_spec nodes[1 + USB_CHILDREN_MAX] = { { source, path } };
 	int count = 1 + plan_usb_children(q->s->env, &d, &children, sources, nodes + 1);
 	if (sync_one_node(q, init, c.id_base, nodes, count, NULL, 0))
@@ -1689,8 +1710,7 @@ static const char *handle_usb_unshare(struct request *q)
 		return fail(q, "bad_request", "bus and dev are numbers from 1 to 999");
 	build_usb_node_path((int)bus, (int)dev, path, sizeof path);
 	int held = find_node_holders(q->s, holders, HOLDERS_MAX);
-	const char *holder = find_holder_name(q, holders, held, path);
-	if (!error && holder && !strcmp(holder, c.name)) {
+	if (!error && is_held_by(q, holders, held, c.name, path)) {
 		static struct node_set children;
 		struct usb_device d;
 		const char *detach[1 + NODES_MAX] = { path };
@@ -1699,11 +1719,9 @@ static const char *handle_usb_unshare(struct request *q)
 		/* Its serial ports and HID raw nodes too; once it is unplugged, the watcher detaches them (nodes.h). */
 		if (!find_usb_device(q->s->env, (int)bus, (int)dev, &d))
 			list_usb_child_nodes(q->s->env, &d, &children);
-		for (int i = 0; i < children.count; i++) {
-			const char *child_holder = find_holder_name(q, holders, held, children.paths[i]);
-			if (child_holder && !strcmp(child_holder, c.name))
+		for (int i = 0; i < children.count; i++)
+			if (is_held_by(q, holders, held, c.name, children.paths[i]))
 				detach[count++] = children.paths[i];
-		}
 		if (sync_one_node(q, init, c.id_base, NULL, 0, detach, count))
 			return "share_failed";
 	}
@@ -2043,6 +2061,7 @@ static const char *handle_import(struct request *q)
 {
 	struct container c = { .created = (long long)time(NULL), .id_base = find_host_id_base(q->user) }, existing;
 	char tmp[32];
+	init_device_classes(&c.devices); /* an archive keeps no device classes: the restored container gets the defaults */
 	const char *name = json_string(q->j, "name");
 	if (q->fd < 0)
 		return "no_fd";
@@ -2089,7 +2108,7 @@ static void sync_running_devices(const struct request *q, const struct pc_featur
 	for (int i = 0; i < n; i++) {
 		int init = find_running_init(q, list[i].name);
 		if (init > 0)
-			sync_host_devices(q->s->env, q->s->ops, init, list[i].id_base, f);
+			sync_host_devices(q->s->env, q->s->ops, init, list[i].id_base, f, &list[i].devices);
 	}
 }
 
@@ -2225,6 +2244,35 @@ static const char *handle_upgrade(struct request *q)
 	return NULL;
 }
 
+/* ---- device classes (README, "Devices") ---------------------------------------------------- */
+
+/* Turns classes of host devices on or off for one container; a running container gets or loses the nodes at once,
+ * but the GPU, which is bound at the start, changes at its next start. */
+static const char *handle_container_devices(struct request *q)
+{
+	struct container c;
+	struct pc_features f;
+	int is_changed = 0;
+	const char *error = find_named(q, "name", &c);
+	if (error)
+		return error;
+	for (int i = 0; i < DEVICE_CLASS_COUNT; i++) {
+		const struct json *m = json_find(q->j, DEVICE_CLASS_NAMES[i]);
+		if (m && m->type != JSON_BOOL)
+			return fail(q, "bad_request", "every device class is true or false");
+		c.devices.is_on[i] = m ? m->boolean : c.devices.is_on[i];
+		is_changed |= m != NULL;
+	}
+	if (is_changed && save_container(&q->st, q->user, &c))
+		return "io";
+	int init = find_running_init(q, c.name);
+	read_user_features(q->s->env, q->user, &f);
+	if (is_changed && init > 0)
+		sync_host_devices(q->s->env, q->s->ops, init, c.id_base, &f, &c.devices);
+	send_container(q, &c);
+	return NULL;
+}
+
 /* ---- dispatch --------------------------------------------------------------------------- */
 
 static const struct {
@@ -2235,7 +2283,7 @@ static const struct {
 	{ "provision", handle_provision }, { "stop", handle_stop },       { "delete", handle_delete }, { "rename", handle_rename }, { "exec", handle_exec },
 	{ "resize", handle_resize },   { "apps", handle_apps },	    { "icon", handle_icon },	 { "stats", handle_stats },
 	{ "android_shell", handle_android_shell }, { "launch_status", handle_launch_status },
-	{ "container_options", handle_container_options }, { "updates", handle_updates }, { "upgrade", handle_upgrade }, { "settings", handle_settings }, { "features", handle_features }, { "network", handle_network },
+	{ "container_options", handle_container_options }, { "updates", handle_updates }, { "upgrade", handle_upgrade }, { "container_devices", handle_container_devices }, { "settings", handle_settings }, { "features", handle_features }, { "network", handle_network },
 	{ "export", handle_export }, { "import", handle_import }, { "kill", handle_kill }, { "base_logs", handle_base_logs },
 	{ "usb_list", handle_usb_list },	   { "usb_share", handle_usb_share },	  { "usb_unshare", handle_usb_unshare },
 	{ "disk_list", handle_disk_list },     { "disk_share", handle_disk_share },	  { "disk_unshare", handle_disk_unshare },

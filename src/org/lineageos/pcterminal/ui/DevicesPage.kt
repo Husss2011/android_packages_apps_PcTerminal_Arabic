@@ -69,6 +69,7 @@ private fun UsbDeviceCard(device: UsbDevice, ui: TerminalUi, viewModel: Terminal
             Subtitle(stringResource(R.string.device_ids, device.id, device.bus, device.dev))
             val holder = device.container
             when {
+                device.isAutomatic -> Subtitle(stringResource(R.string.device_automatic))
                 holder != null -> {
                     Subtitle(stringResource(R.string.device_shared, holder))
                     OutlinedButton(onClick = { viewModel.unshareUsbDevice(holder, device) }, enabled = holder !in ui.busy) {

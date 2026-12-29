@@ -2,8 +2,9 @@
  * What the person switched on for the containers of one Android user (README, "Gamepads, KVM and the VPN"): the
  * host's game controllers, /dev/kvm, /dev/kfd, /dev/uinput, /dev/net/tun, and whether the containers' traffic follows
  * Android's VPN. The Terminal app sends them with "features" (PROTOCOL.md); the daemon keeps them in
- * <data_root>/<user>/features.json and the watcher reads the file at every sync. The first switches default to on; the
- * screen reader and the devices added later (kfd, uinput, tun) are off until the person turns them on.
+ * <data_root>/<user>/features.json and the watcher reads the file at every sync. Every switch defaults to on but the
+ * screen reader (README, "Devices": Linux gets the hardware Android has). A device node is given when its switch here
+ * and the container's class (store.h) are both on.
  */
 #pragma once
 #include "json.h"
@@ -16,9 +17,9 @@ struct pc_features {
 	int kvm;        /* /dev/kvm when the host has it */
 	int vpn_follow; /* the containers' traffic goes through Android's active VPN; 0 bypasses it */
 	int screen_reader; /* Orca starts with every container's session; off by default */
-	int kfd;    /* /dev/kfd, ROCm's compute device of AMD GPUs; off by default */
-	int uinput; /* /dev/uinput: virtual keyboards, mice and controllers (Steam Input) that Android also gets; off by default */
-	int tun;    /* /dev/net/tun, for a network namespace a container makes itself (podman's pasta, slirp4netns); off by default */
+	int kfd;    /* /dev/kfd, ROCm's compute device of AMD GPUs */
+	int uinput; /* /dev/uinput: virtual keyboards, mice and controllers (Steam Input) that Android also gets */
+	int tun;    /* /dev/net/tun, for a network namespace a container makes itself (podman's pasta, slirp4netns) */
 };
 
 void init_features(struct pc_features *f);

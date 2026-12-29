@@ -128,4 +128,18 @@
     <string name="microphone_ask">询问</string>
     <string name="microphone_allow">允许</string>
     <string name="microphone_deny">阻止</string>
+    <string name="error_usb_disabled">此容器已关闭 USB 设备。请在管理容器中开启。</string>
+    <string name="device_automatic">所有正在运行的 Linux 容器均可使用。</string>
+    <string name="device_classes_heading">Linux 应用可用的设备</string>
+    <string name="device_class_gpu">显卡（所有 GPU）</string>
+    <string name="device_class_kfd">用于 AMD GPU 计算的 ROCm</string>
+    <string name="device_class_kvm">用于虚拟机的 KVM</string>
+    <string name="device_class_usb">USB 设备</string>
+    <string name="device_class_serial">串口</string>
+    <string name="device_class_hidraw">安全密钥和 HID 设备</string>
+    <string name="device_class_input">游戏手柄和方向盘</string>
+    <string name="device_class_uinput">虚拟键盘、鼠标和手柄</string>
+    <string name="device_class_tun">网络隧道</string>
+    <string name="device_class_camera">摄像头</string>
+    <string name="device_class_alsa">直接使用声卡（使用期间 Android 会失去声音）</string>
 </resources>

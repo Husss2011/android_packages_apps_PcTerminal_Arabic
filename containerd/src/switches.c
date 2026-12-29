@@ -13,7 +13,7 @@
 
 void init_features(struct pc_features *f)
 {
-	*f = (struct pc_features){ .gamepads = 1, .kvm = 1, .vpn_follow = 1, .screen_reader = 0, .kfd = 0, .uinput = 0, .tun = 0 };
+	*f = (struct pc_features){ .gamepads = 1, .kvm = 1, .vpn_follow = 1, .screen_reader = 0, .kfd = 1, .uinput = 1, .tun = 1 };
 }
 
 static int merge_flag(const struct json *j, const char *key, int *out)

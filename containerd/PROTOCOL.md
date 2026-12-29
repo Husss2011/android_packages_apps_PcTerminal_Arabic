@@ -256,8 +256,8 @@ not valid; nothing is stored), `io`.
 `{"id":30,"cmd":"features","gamepads":true,"kvm":true,"vpn":"follow","screen_reader":false,"kfd":false,"uinput":false,"tun":false}` ->
 `{"id":30,"ok":true,"gamepads":true,"kvm":true,"screen_reader":false,"kfd":false,"uinput":false,"tun":false,"vpn":"follow","kvm_available":true,"kfd_available":false,"gamepad_nodes":2}`
 
-The switches of the caller's containers (README, "Gamepads, KVM and the VPN"): `gamepads`, `kvm` and `vpn` on by
-default, `screen_reader`, `kfd`, `uinput` and `tun` off. Every member of
+The switches of the caller's containers (README, "Gamepads, KVM and the VPN"): all on by default but `screen_reader`.
+The device switches go together with each container's classes (`container_devices`): a node is given when both are on. Every member of
 the request is optional: without any, the reply only reads them. `gamepads` shows the host's game controllers
 (`/dev/input/eventN` and `/dev/input/jsN` of the input devices that have a joystick or gamepad button) in every
 running container, and `kvm` shows `/dev/kvm`, each as an id-mapped clone owned by the container's user. They are
@@ -308,6 +308,16 @@ the result. Errors: `not_found`.
 Upgrades the distro's packages and both Flatpak installations in the background, starting a stopped container;
 `updates` shows `upgrading` until it ends, then the new counts and `failed`. Errors: `not_found`, `start_failed`,
 `unsupported` (no package manager the daemon knows).
+
+### `container_devices`
+
+`{"id":44,"cmd":"container_devices","name":"debian","camera":false,"alsa":true}` -> `{"id":44,"ok":true,"container":{...}}`
+
+The classes of host devices one container gets (README, "Devices"): `gpu`, `kfd`, `kvm`, `usb`, `serial`, `hidraw`,
+`input`, `uinput`, `tun`, `camera` and `alsa`, each true or false and optional (without any, the reply only reads
+them). All are on by default but `alsa`. They are kept in the container's `config.json` under `devices`, and `list`
+and every reply with a container carry `"devices":{"gpu":true,...}`. A running container gets or loses the nodes at
+once; `gpu` changes at the next start. Errors: `not_found`, `bad_request`, `io`.
 
 ### `export`
 
@@ -457,14 +467,16 @@ The USB devices of the machine (hubs left out) that a container can be given.
 ```json
 {"id":12,"ok":true,"devices":[
   {"bus":1,"dev":4,"vendor":"1a86","product":"5512","name":"USB UART","storage":false,
-   "android_mounted":false,"container":"debian"}
+   "android_mounted":false,"container":null,"automatic":true}
 ]}
 ```
 
 - `bus` and `dev` are the numbers of `/dev/bus/usb/BBB/DDD`; `vendor` and `product` are the hexadecimal ids.
 - `storage`: the device has a mass storage interface. `android_mounted`: Android has a file system of one of its
   disks mounted, so it cannot be given (see `usb_share`).
-- `container`: the name of the caller's container that holds the device, or `null`.
+- `container`: the name of the caller's container that holds a storage device, or `null`.
+- `automatic`: not storage, so every running container with the `usb` class has it already (README, "Devices").
+  `container` is then `null`.
 
 ### `usb_share`
 
@@ -479,7 +491,9 @@ node's mount, which the daemon detaches to take it back).
 
 The sharing ends when the device is unplugged (a device plugged back has a new `dev` and is shared again by a new
 request), when the container stops, and on `usb_unshare`. Sharing a device the container already holds
-succeeds. Errors: `not_found`, `not_running`, `no_device`, `busy` (another container holds it, or Android has a
+succeeds. A device that is not storage is not one container's alone (the `usb` class gives it to all). Errors:
+`not_found`, `not_running`, `no_device`, `disabled` (the container's `usb` class is off), `busy` (another container
+holds the storage device, or Android has a
 file system of one of its disks mounted: use `disk_share` after Android let go of the drive), `share_failed`,
 `unsupported`, `bad_request`.
 

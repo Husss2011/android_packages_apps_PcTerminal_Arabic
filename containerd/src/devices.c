@@ -69,6 +69,8 @@ static int is_usb_node(const char *path)
 	       path[prefix + 3] == '/' && count_run(path + prefix + 4, is_digit, 3) == 3;
 }
 
+int is_usb_node_path(const char *path) { return is_usb_node(path); }
+
 int is_disk_node(const char *path)
 {
 	return !strncmp(path, "/dev/", 5) && is_disk_name(path + 5);

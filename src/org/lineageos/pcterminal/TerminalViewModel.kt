@@ -301,6 +301,9 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
 
     fun setSystemd(name: String, isOn: Boolean) = runOnContainer(name) { it.setContainerOptions(name, isSystemd = isOn) }
 
+    fun setDeviceClass(name: String, deviceClass: String, isOn: Boolean) =
+        runOnContainer(name) { it.setDeviceClass(name, deviceClass, isOn) }
+
     private fun <T> runOnContainer(name: String, action: (ContainerClient<FileDescriptor>) -> DaemonResult<T>) {
         viewModelScope.launch(Dispatchers.IO) {
             withBusy(name) {

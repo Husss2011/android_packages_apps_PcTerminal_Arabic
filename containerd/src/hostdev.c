@@ -18,20 +18,22 @@
 #define KVM_PATH "/dev/kvm"
 #define KFD_PATH "/dev/kfd"
 #define CAPS_MAX 512
-#define ATTACH_MAX 24 /* one sync_nodes batch holds 32 */
+#define ATTACH_BATCH 24 /* one sync_nodes batch holds 32 */
 #define SOURCE_MAX 256
+#define CLASS_NAME_MAX 24
 
-static int wants_kvm(const struct pc_features *f) { return f->kvm; }
-static int wants_kfd(const struct pc_features *f) { return f->kfd; }
-static int wants_uinput(const struct pc_features *f) { return f->uinput; }
-static int wants_tun(const struct pc_features *f) { return f->tun; }
+/* A switch of the person's (features, per Android user) and the container's class (container_devices) both on. */
+static int wants_kvm(const struct pc_features *f, const struct device_classes *d) { return f->kvm && d->is_on[DEVICE_KVM]; }
+static int wants_kfd(const struct pc_features *f, const struct device_classes *d) { return f->kfd && d->is_on[DEVICE_KFD]; }
+static int wants_uinput(const struct pc_features *f, const struct device_classes *d) { return f->uinput && d->is_on[DEVICE_UINPUT]; }
+static int wants_tun(const struct pc_features *f, const struct device_classes *d) { return f->tun && d->is_on[DEVICE_TUN]; }
 
 /* One node per switch: where the container shows it, where the host has it (below env->dev), and the switch. ueventd
  * names a misc device after its sysfs folder, so Android's TUN node is /dev/tun, while programs open /dev/net/tun. */
 static const struct {
 	const char *target;
 	const char *source;
-	int (*is_wanted)(const struct pc_features *f);
+	int (*is_wanted)(const struct pc_features *f, const struct device_classes *d);
 } SWITCH_NODES[] = {
 	{ KVM_PATH, "/kvm", wants_kvm },
 	{ KFD_PATH, "/kfd", wants_kfd },
@@ -45,6 +47,46 @@ static int is_switch_node(const char *path)
 	for (size_t i = 0; i < SWITCH_NODE_COUNT; i++)
 		if (!strcmp(path, SWITCH_NODES[i].target))
 			return 1;
+	return 0;
+}
+
+/* The classes whose nodes are every entry of a sysfs folder with one of these names (README, "Devices"): the node
+ * is <dev_prefix><name>. A V4L2 camera has its video and media controller nodes, libcamera's sensors their subdevs. */
+static const struct {
+	enum device_class device_class;
+	const char *sysfs; /* below env->sys */
+	const char *dev_prefix;
+	const char *names[5];
+} CLASS_DIRS[] = {
+	{ DEVICE_HIDRAW, "class/hidraw", "/dev/", { "hidraw" } },
+	{ DEVICE_SERIAL, "class/tty", "/dev/", { "ttyUSB", "ttyACM" } },
+	{ DEVICE_CAMERA, "class/video4linux", "/dev/", { "video", "v4l-subdev" } },
+	{ DEVICE_CAMERA, "bus/media/devices", "/dev/", { "media" } },
+	{ DEVICE_ALSA, "class/sound", "/dev/snd/", { "controlC", "pcmC", "hwC", "timer", "seq" } },
+};
+#define CLASS_DIR_COUNT (sizeof CLASS_DIRS / sizeof *CLASS_DIRS)
+
+/* One of the names, then letters and digits only ("pcmC0D3p", "hidraw2", "timer"). */
+static int is_class_name(const char *const *names, const char *name)
+{
+	size_t len = strlen(name);
+	if (len >= CLASS_NAME_MAX)
+		return 0;
+	for (size_t i = 0; i < 5 && names[i]; i++) {
+		size_t n = strlen(names[i]);
+		if (!strncmp(name, names[i], n) && strspn(name + n, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") == len - n)
+			return 1;
+	}
+	return 0;
+}
+
+static int is_class_node(const char *path)
+{
+	for (size_t i = 0; i < CLASS_DIR_COUNT; i++) {
+		size_t n = strlen(CLASS_DIRS[i].dev_prefix);
+		if (!strncmp(path, CLASS_DIRS[i].dev_prefix, n) && is_class_name(CLASS_DIRS[i].names, path + n))
+			return 1;
+	}
 	return 0;
 }
 
@@ -85,7 +127,8 @@ static int is_input_leaf(const char *name)
 
 int is_host_node(const char *path)
 {
-	return is_switch_node(path) || (!strncmp(path, INPUT_PREFIX, strlen(INPUT_PREFIX)) && is_input_leaf(path + strlen(INPUT_PREFIX)));
+	return is_switch_node(path) || is_class_node(path) || is_usb_node_path(path) ||
+	       (!strncmp(path, INPUT_PREFIX, strlen(INPUT_PREFIX)) && is_input_leaf(path + strlen(INPUT_PREFIX)));
 }
 
 /* ---- the host ---------------------------------------------------------------------------- */
@@ -188,20 +231,58 @@ void read_host_node_mounts(const char *mountinfo, struct node_set *out)
 /* ---- the container ----------------------------------------------------------------------- */
 
 struct host_plan {
-	struct node_spec attach[ATTACH_MAX];
-	char sources[ATTACH_MAX][SOURCE_MAX];
+	struct node_spec attach[NODES_MAX];
+	char sources[NODES_MAX][SOURCE_MAX];
 	const char *detach[NODES_MAX];
 	int attach_count, detach_count;
 };
 
-static void build_want(const struct sys_env *env, const struct pc_features *f, struct node_set *want)
+/* Every node of one class folder that the host's /dev has. */
+static void add_class_nodes(const struct sys_env *env, size_t index, struct node_set *want)
+{
+	char dir[PATH_MAX], path[NODE_PATH_MAX];
+	snprintf(dir, sizeof dir, "%s/%s", env->sys, CLASS_DIRS[index].sysfs);
+	DIR *d = opendir(dir);
+	for (struct dirent *e; d && (e = readdir(d));) {
+		if (!is_class_name(CLASS_DIRS[index].names, e->d_name))
+			continue;
+		snprintf(path, sizeof path, "%s%.23s", CLASS_DIRS[index].dev_prefix, e->d_name);
+		if (has_host_node(env, path) && !has_node(want, path))
+			add_node(want, path);
+	}
+	if (d)
+		closedir(d);
+}
+
+/* Every USB device but mass storage, whose disks are Android's volumes or go whole with disk_share; a storage device the
+ * person shared by hand (usb_share) stays while the class is on. */
+static void add_usb_nodes(const struct sys_env *env, const struct node_set *have, struct node_set *want)
+{
+	static struct usb_device devices[USB_DEVICES_MAX];
+	char path[NODE_PATH_MAX];
+	int n = list_usb_devices(env, devices, USB_DEVICES_MAX);
+	for (int i = 0; i < n; i++) {
+		build_usb_node_path(devices[i].bus, devices[i].dev, path, sizeof path);
+		int is_kept = !devices[i].is_storage || has_node(have, path);
+		if (is_kept && has_host_node(env, path))
+			add_node(want, path);
+	}
+}
+
+static void build_want(const struct sys_env *env, const struct pc_features *f, const struct device_classes *d, const struct node_set *have,
+		       struct node_set *want)
 {
 	want->count = 0;
-	if (f->gamepads)
+	if (f->gamepads && d->is_on[DEVICE_INPUT])
 		list_gamepad_nodes(env, want);
 	for (size_t i = 0; i < SWITCH_NODE_COUNT; i++)
-		if (SWITCH_NODES[i].is_wanted(f) && has_host_node(env, SWITCH_NODES[i].target))
+		if (SWITCH_NODES[i].is_wanted(f, d) && has_host_node(env, SWITCH_NODES[i].target))
 			add_node(want, SWITCH_NODES[i].target);
+	for (size_t i = 0; i < CLASS_DIR_COUNT; i++)
+		if (d->is_on[CLASS_DIRS[i].device_class])
+			add_class_nodes(env, i, want);
+	if (d->is_on[DEVICE_USB])
+		add_usb_nodes(env, have, want);
 }
 
 /* A node the container shows that the host removed is detached; one the person wants and the container lacks
@@ -213,7 +294,7 @@ static void plan_sync(const struct sys_env *env, int init_pid, const struct node
 		if (!is_wanted || is_node_gone(env, init_pid, have->paths[i]))
 			p->detach[p->detach_count++] = have->paths[i];
 	}
-	for (int i = 0; i < want->count && p->attach_count < ATTACH_MAX; i++) {
+	for (int i = 0; i < want->count && p->attach_count < NODES_MAX; i++) {
 		int is_held = has_node(have, want->paths[i]), is_gone = is_held && is_node_gone(env, init_pid, want->paths[i]);
 		if (is_held && !is_gone)
 			continue;
@@ -223,11 +304,12 @@ static void plan_sync(const struct sys_env *env, int init_pid, const struct node
 	}
 }
 
-void sync_host_devices(const struct sys_env *env, const struct sys_ops *ops, int init_pid, unsigned id_base, const struct pc_features *f)
+void sync_host_devices(const struct sys_env *env, const struct sys_ops *ops, int init_pid, unsigned id_base, const struct pc_features *f,
+		       const struct device_classes *d)
 {
 	static char guest[MOUNTINFO_MAX];
 	static struct host_plan plan;
-	struct node_set want, have;
+	static struct node_set want, have;
 	if (!env->sys || env->is_rootless)
 		return;
 	int lock = lock_nodes(env);
@@ -236,11 +318,14 @@ void sync_host_devices(const struct sys_env *env, const struct sys_ops *ops, int
 	plan.attach_count = plan.detach_count = 0;
 	if (!read_guest_mountinfo(env, init_pid, guest, sizeof guest)) {
 		read_host_node_mounts(guest, &have);
-		build_want(env, f, &want);
+		build_want(env, f, d, &have, &want);
 		plan_sync(env, init_pid, &want, &have, &plan);
 	}
 	struct media_spec spec = { init_pid, id_base };
-	if (plan.attach_count || plan.detach_count)
-		ops->sync_nodes(env, &spec, plan.attach, plan.attach_count, plan.detach, plan.detach_count);
+	/* The detaches go with the first batch; the attaches in batches sync_nodes takes. */
+	for (int from = 0; from < plan.attach_count || (!from && plan.detach_count); from += ATTACH_BATCH) {
+		int count = plan.attach_count - from < ATTACH_BATCH ? plan.attach_count - from : ATTACH_BATCH;
+		ops->sync_nodes(env, &spec, plan.attach + from, count > 0 ? count : 0, from ? NULL : plan.detach, from ? 0 : plan.detach_count);
+	}
 	close(lock);
 }
