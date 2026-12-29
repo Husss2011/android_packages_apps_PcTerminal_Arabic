@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -49,6 +50,7 @@ import org.lineageos.pcterminal.core.DeviceClasses
 import org.lineageos.pcterminal.core.Formats
 import org.lineageos.pcterminal.core.MicrophoneChoice
 import org.lineageos.pcterminal.core.Names
+import org.lineageos.pcui.scroll.desktopScroll
 
 private val PAGE_MAX_WIDTH = 960.dp
 private val PAGE_PADDING = PaddingValues(horizontal = 32.dp, vertical = 16.dp)
@@ -56,8 +58,10 @@ private val PAGE_PADDING = PaddingValues(horizontal = 32.dp, vertical = 16.dp)
 /** A centered column, as wide as the window up to [PAGE_MAX_WIDTH]. */
 @Composable
 fun Page(content: LazyListScope.() -> Unit) {
+    val listState = rememberLazyListState()
     LazyColumn(
-        Modifier.widthIn(max = PAGE_MAX_WIDTH).fillMaxHeight().fillMaxWidth(),
+        Modifier.widthIn(max = PAGE_MAX_WIDTH).fillMaxHeight().fillMaxWidth().desktopScroll(listState),
+        state = listState,
         contentPadding = PAGE_PADDING,
         verticalArrangement = Arrangement.spacedBy(12.dp),
         content = content,
