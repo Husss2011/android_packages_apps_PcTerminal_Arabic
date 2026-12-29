@@ -135,7 +135,7 @@ static void sync_user(const struct server *s, unsigned user)
 		if (init > 0) {
 			sync_media(s->env, s->ops, init, list[i].id_base);
 			refresh_nodes(s->env, s->ops, init, list[i].id_base);
-			sync_host_devices(s->env, s->ops, init, list[i].id_base, &features);
+			sync_host_devices(s->env, s->ops, init, list[i].id_base, &features, &list[i].devices);
 		}
 	}
 }

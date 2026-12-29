@@ -20,6 +20,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,6 +44,7 @@ import org.lineageos.pcterminal.Usage
 import org.lineageos.pcterminal.core.Container
 import org.lineageos.pcterminal.core.ContainerError
 import org.lineageos.pcterminal.core.ContainerState
+import org.lineageos.pcterminal.core.DeviceClasses
 import org.lineageos.pcterminal.core.Formats
 import org.lineageos.pcterminal.core.Names
 
@@ -193,6 +195,37 @@ private fun ManageCard(
                 OutlinedButton(onClick = onBackup, enabled = !isBusy && !isRunning) { Text(stringResource(R.string.action_backup)) }
                 OutlinedButton(onClick = { onDialog(Dialog.Delete(container.name)) }, enabled = !isBusy) { Text(stringResource(R.string.action_delete)) }
             }
+            DeviceClassRows(container, isBusy, viewModel)
+        }
+    }
+}
+
+private val DEVICE_CLASS_LABELS: Map<String, Int> = mapOf(
+    "gpu" to R.string.device_class_gpu,
+    "kfd" to R.string.device_class_kfd,
+    "kvm" to R.string.device_class_kvm,
+    "usb" to R.string.device_class_usb,
+    "serial" to R.string.device_class_serial,
+    "hidraw" to R.string.device_class_hidraw,
+    "input" to R.string.device_class_input,
+    "uinput" to R.string.device_class_uinput,
+    "tun" to R.string.device_class_tun,
+    "camera" to R.string.device_class_camera,
+    DeviceClasses.ALSA to R.string.device_class_alsa,
+)
+
+/** One switch per class of host devices the container gets (README, "Devices"). */
+@Composable
+private fun DeviceClassRows(container: Container, isBusy: Boolean, viewModel: TerminalViewModel) {
+    Text(stringResource(R.string.device_classes_heading), style = MaterialTheme.typography.titleSmall)
+    DeviceClasses.ALL.forEach { deviceClass ->
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(DEVICE_CLASS_LABELS.getValue(deviceClass)), Modifier.weight(1f))
+            Switch(
+                checked = container.hasDeviceClass(deviceClass),
+                onCheckedChange = { viewModel.setDeviceClass(container.name, deviceClass, it) },
+                enabled = !isBusy,
+            )
         }
     }
 }

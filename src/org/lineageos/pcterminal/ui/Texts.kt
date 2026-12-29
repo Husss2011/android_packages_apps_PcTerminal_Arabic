@@ -17,6 +17,7 @@ val ERROR_TEXTS: Map<ContainerError, Int> = mapOf(
     ContainerError.NO_DEVICE to R.string.error_no_device,
     ContainerError.BUSY to R.string.error_busy,
     ContainerError.SHARE_FAILED to R.string.error_share,
+    ContainerError.DISABLED to R.string.error_usb_disabled,
     ContainerError.UNMOUNT_FAILED to R.string.error_unmount,
     ContainerError.BAD_ARCHIVE to R.string.error_bad_archive,
     ContainerError.PROVISION_FAILED to R.string.error_provision,

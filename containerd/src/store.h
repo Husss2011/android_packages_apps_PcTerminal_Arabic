@@ -2,6 +2,35 @@
 #pragma once
 #include <stddef.h>
 
+/*
+ * The classes of host devices a container gets (README, "Devices"). Every class is on by default, so Linux programs
+ * reach the hardware as Android's own do, but raw ALSA, whose cards Android's audio HAL holds (sound goes through
+ * PipeWire and the compositor). Each can be turned off per container (container_devices, PROTOCOL.md).
+ */
+enum device_class {
+	DEVICE_GPU,    /* /dev/dri: every GPU's card and render nodes */
+	DEVICE_KFD,    /* /dev/kfd: ROCm on AMD GPUs */
+	DEVICE_KVM,    /* /dev/kvm */
+	DEVICE_USB,    /* /dev/bus/usb/BBB/DDD of every USB device but mass storage, plugged in and out */
+	DEVICE_SERIAL, /* /dev/ttyUSBN, /dev/ttyACMN */
+	DEVICE_HIDRAW, /* /dev/hidrawN: FIDO2 keys, controllers' gyroscopes, USB and Bluetooth */
+	DEVICE_INPUT,  /* /dev/input/eventN and jsN of game controllers and wheels */
+	DEVICE_UINPUT, /* /dev/uinput: virtual input devices */
+	DEVICE_TUN,    /* /dev/net/tun (Android's /dev/tun) */
+	DEVICE_CAMERA, /* /dev/videoN, /dev/mediaN, /dev/v4l-subdevN */
+	DEVICE_ALSA,   /* /dev/snd/*: raw sound cards, off by default */
+	DEVICE_CLASS_COUNT
+};
+
+struct device_classes {
+	int is_on[DEVICE_CLASS_COUNT];
+};
+
+/* "gpu", "kfd", "kvm", "usb", "serial", "hidraw", "input", "uinput", "tun", "camera", "alsa": the keys of config.json's
+ * "devices" and of the protocol. */
+extern const char *const DEVICE_CLASS_NAMES[DEVICE_CLASS_COUNT];
+void init_device_classes(struct device_classes *d);
+
 struct container {
 	char name[32];
 	char distro[64];
@@ -10,6 +39,7 @@ struct container {
 	long long created;
 	unsigned id_base;
 	int own_home; /* /home/<user> is the container's own folder, not Android's storage (README, "Own home") */
+	struct device_classes devices;
 };
 
 struct store {

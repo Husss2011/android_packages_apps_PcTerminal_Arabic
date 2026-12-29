@@ -35,7 +35,9 @@ static void add_tmpfs(struct plan *p, const char *target, const char *options, u
 /* The host device nodes every Linux program expects; the container cannot make its own. */
 static const char *const DEVICE_NODES[] = { "null", "zero", "full", "random", "urandom", "tty" };
 
-/* Shared with the host when present: GPU render nodes, sound cards, FUSE. */
+/* Shared with the host when present: every GPU's card and render nodes (ueventd makes them 0666, so the container's
+ * users open them as they are), the sound cards (0660 system:audio: only the alsa class's id-mapped clones open them,
+ * hostdev.h), FUSE. */
 static const struct {
 	const char *name;
 	enum mount_kind kind;
@@ -70,6 +72,8 @@ static void add_dev(struct plan *p, const struct plan_input *in)
 	if (mq)
 		mq->is_optional = 1;
 	for (size_t i = 0; i < sizeof HOST_DEVICES / sizeof *HOST_DEVICES; i++) {
+		if (in->is_gpu_hidden && !strcmp(HOST_DEVICES[i].name, "dri"))
+			continue;
 		snprintf(source, sizeof source, "%s/%s", in->dev, HOST_DEVICES[i].name);
 		snprintf(target, sizeof target, "/dev/%s", HOST_DEVICES[i].name);
 		struct mount_step *s = add(p, HOST_DEVICES[i].kind, source, target);

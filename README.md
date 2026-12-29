@@ -540,10 +540,55 @@ used. `/media` is an empty tmpfs of the container (a step of the mount plan, opt
   still holds the file system.
 - **Host trials** (`--rootless`, `--root`) have no external storage: no `/media`, no watcher.
 
+### Devices
+
+**Linux gets the hardware Android has** (owner's decision, 2026-12-29). Every container gets every class of host device
+below by default, each attached as an id-mapped clone of the host's node (the mechanism of "USB devices and drives") or,
+for the GPUs, bound whole at the start, and the watcher attaches and detaches the nodes as devices come and go
+(uevents of usb, input, hidraw, tty, video4linux, media, sound, misc, kfd). Each class can be turned off per container
+on the Terminal's manage page (`container_devices`, kept under `devices` in the container's `config.json`); a class
+off takes the nodes away at once, but the GPU, bound at the start, at the next start. `kvm`, `kfd`, `uinput`, `tun` and
+the game controllers also follow the per-user switches of the Devices page (all on by default): a node is given when
+both are on.
+
+| Class | Nodes | Notes |
+| --- | --- | --- |
+| `gpu` | `/dev/dri` whole: every GPU's `cardN` and `renderDN` | ueventd makes them 0666, so they are bound as they are; Vulkan, OpenGL, VA-API and DRM leases |
+| `kfd` | `/dev/kfd` | ROCm and PyTorch on AMD GPUs (#545); 0666 on the host |
+| `kvm` | `/dev/kvm` | QEMU, libvirt, the Android emulator |
+| `usb` | `/dev/bus/usb/BBB/DDD` of every USB device but mass storage | libusb, flashing tools, phones (adb, fastboot), SDRs, scanners; plugged in and out; in every running container at once |
+| `serial` | `/dev/ttyUSBN`, `/dev/ttyACMN` | Arduino, esptool, PlatformIO, minicom, modems |
+| `hidraw` | `/dev/hidrawN` of USB and Bluetooth devices | FIDO2 keys in browsers, DualSense and Steam Controller features, keyboard and mouse tools |
+| `input` | `/dev/input/eventN` and `jsN` of game controllers, joysticks and wheels | keyboards, mice and touch screens are not given: Android's input stays Android's |
+| `uinput` | `/dev/uinput` | Steam Input, virtual controllers; Android gets the devices it makes |
+| `tun` | `/dev/net/tun` (Android's `/dev/tun`) | for a network namespace the container makes itself (podman's pasta, slirp4netns) |
+| `camera` | `/dev/videoN`, `/dev/mediaN`, `/dev/v4l-subdevN` | UVC webcams and libcamera sensors; V4L2 lets one program stream at a time, so while Android's camera HAL streams the camera a Linux app gets `EBUSY`, and the other way round |
+| `alsa` | `/dev/snd/*` (cards' `controlC`, `pcmC`, `hwC`, `timer`, `seq`) | **off by default**, see below |
+
+**Sound.** Android's audio HAL opens the cards' PCM devices itself and keeps them open while anything plays, and ALSA
+gives a playback or capture device to one opener at a time. Raw access therefore takes the card away from Android while
+a Linux program has it (no Android sound, or a broken route after it lets go) and fails while Android has it; worse, a
+distro's WirePlumber opens every card it can at login, so with raw access on, a container would take Android's sound at
+every start. Full sound for Linux is PipeWire instead: the session's PipeWire plays and records through the compositor's
+pipes (Session), and every output and input of Android (speaker, headphones, HDMI, Bluetooth, USB audio, microphones)
+appears there as the route Android picks; one PipeWire node per Android device is PcWayland's and PcSound's work. The
+`alsa` class is for the rare tool that needs a card itself (a USB audio interface Android does not use, MIDI through the
+sequencer) and is off unless the person turns it on for that container. `/dev/snd` is bound at every start as before,
+whose nodes stay unopenable (0660 system:audio) without the class.
+
+**Security.** With every class on, a Linux program has the same power over the devices as Android's own system: it can
+read any USB device and detach Android's driver from it (a keyboard, the Bluetooth adapter, a phone), send raw HID
+reports, make input devices that type into Android (`uinput`), use the camera (Android's camera indicator does not
+show for it), run GPU and compute work, and start virtual machines. The containers' processes run as the person's own
+Linux user and the nodes are the person's, so this is the person's choice, not another app's: no Android app can reach
+the nodes, and the switches of each container take them away. The microphone stays behind the compositor (Session).
+
 ### USB devices and drives
 
-Two ways to give a container hardware that comes and goes, each for one container at a time. The Terminal app
-lists both (`usb_list`, `disk_list`, PROTOCOL.md) and starts a stopped container before it shares.
+The USB class above gives every device but mass storage to every running container. Two ways remain to give a
+container hardware by hand, for storage: a storage device to one container at a time (`usb_share`), and a whole drive
+(`disk_share`). The Terminal app lists both (`usb_list`, `disk_list`, PROTOCOL.md; a device that is not storage shows as
+in every container) and starts a stopped container before it shares.
 
 - **The mechanism.** A container cannot `mknod`, and Android's nodes belong to root and a group the container does
   not have (`root:usb 0660`, ueventd's). For each node the daemon takes `open_tree(OPEN_TREE_CLONE)` of the node's
@@ -552,7 +597,9 @@ lists both (`usb_list`, `disk_list`, PROTOCOL.md) and starts a stopped container
   namespace attaches it with `move_mount` at the same path below `/dev` (`containerd/src/sysops_nodes.c`; the
   folders and the file are made as the root of the container's range, as for `/media`). Only that node is given
   and the node on the host is never touched, so there is no owner or mode to put back: the clone is detached
-  (`MNT_DETACH`, a program that has the node open keeps it until it closes it) and the file removed. The kernel's
+  (`MNT_DETACH`, a program that has the node open keeps it until it closes it) and the file removed. Under a folder
+  bound whole from the host (`/dev/snd`, `/dev/dri`) the clone goes over the host's node, which is taken as the mount
+  point by `O_PATH` (never opened) and never removed: only the empty file the daemon made is. The kernel's
   tmpfs takes id maps (`FS_ALLOW_IDMAP` in `mm/shmem.c`), and container root, whose capabilities cover ids it
   maps, can open the node too (`sudo`).
 - **A USB device** (`usb_share`): the node `/dev/bus/usb/BBB/DDD` at the same path, readable and writable by the
@@ -566,7 +613,9 @@ lists both (`usb_list`, `disk_list`, PROTOCOL.md) and starts a stopped container
   `tty`, node) for folders with those names and a `dev` attribute. The Arduino IDE, esptool, PlatformIO and minicom
   upload and talk through the port, and browsers reach FIDO2 keys through hidraw. `usb_unshare` and the watcher take
   them back with the device. A device with a mounted
-  disk of Android's, or a disk held by a container, is refused (`busy`): that is the drive case.
+  disk of Android's, or a disk held by a container, is refused (`busy`): that is the drive case. A container with the
+  USB class off refuses it (`disabled`); a device that is not storage comes back with the next sync while the class is
+  on, so `usb_unshare` only lasts for storage.
 - **A drive as a whole disk** (`disk_share`): the app has vold let go first (`StorageManager.unmount`, with
   `MOUNT_UNMOUNT_FILESYSTEMS` in the manifest and in `etc/privapp-permissions-pcterminal.xml`, as PcDisks does),
   waits until no volume of the disk is mounted, and only then asks the daemon, which refuses a disk whose device
@@ -582,7 +631,7 @@ lists both (`usb_list`, `disk_list`, PROTOCOL.md) and starts a stopped container
   stops when none is left. A drive that was unplugged is only forgotten: vold mounts it by itself when it is
   plugged in again.
 - **Unplug and clean-up.** The watcher (the process that also keeps `/media`) now also listens to the kernel's uevents
-  (`NETLINK_KOBJECT_UEVENT`, USB and block only, waits until they are quiet and looks once more 1.5 s later,
+  (`NETLINK_KOBJECT_UEVENT`, the subsystems of Devices and block, waits until they are quiet and looks once more 1.5 s later,
   because ueventd removes the node meanwhile). It finds the nodes whose device went away by their link count:
   the clone keeps the node's inode, which is unlinked when ueventd removes the node (`stat` of
   `/proc/<init>/root/dev/...`, link count 0), and detaches them. For a disk that is held it also attaches the
@@ -598,9 +647,9 @@ lists both (`usb_list`, `disk_list`, PROTOCOL.md) and starts a stopped container
 
 ### Gamepads, KVM and the VPN
 
-Three switches per Android user, on by default, and four that are off until the person turns them on (the screen
-reader, ROCm, virtual input devices and network tunnels), kept in `/data/linux/<userId>/features.json` and set with the
-daemon's `features` request (the Devices page of Terminal; PROTOCOL.md).
+Switches per Android user, all on by default but the screen reader, kept in `/data/linux/<userId>/features.json` and
+set with the daemon's `features` request (the Devices page of Terminal; PROTOCOL.md). The device switches go together
+with each container's classes (Devices).
 
 - **Game controllers.** The input devices of the host that have a button from `BTN_JOYSTICK` to the end of
   `BTN_GAMEPAD` (read from `/sys/class/input/inputN/capabilities/key`; keyboards, mice and touch screens have
@@ -617,11 +666,10 @@ daemon's `features` request (the Devices page of Terminal; PROTOCOL.md).
 - **ROCm, virtual input devices, network tunnels.** The same clone for `/dev/kfd` (AMD's compute device: ROCm and
   PyTorch on AMD GPUs, #545; the render nodes are shared already, and the device's `ueventd.rc` makes it 0666),
   `/dev/uinput` and Android's `/dev/tun`, which the container sees as `/dev/net/tun` (ueventd names misc devices after
-  their sysfs folder). They are off by default because they reach further than the others: a program with `uinput`
-  makes keyboards, mice and controllers that Android gets too (Steam Input's remapping needs it, and so could a program
-  that types into Android), and `tun` is only useful in a network namespace the container makes itself (podman's pasta,
-  slirp4netns), since the containers share Android's network and their root cannot make an interface there. A host
-  without `/dev/kfd` (no AMD GPU) shows the switch disabled.
+  their sysfs folder). They are on like the others (Devices, "Security"): a program with `uinput` makes keyboards, mice
+  and controllers that Android gets too (Steam Input's remapping needs it), and `tun` is only useful in a network
+  namespace the container makes itself (podman's pasta, slirp4netns), since the containers share Android's network and
+  their root cannot make an interface there. A host without `/dev/kfd` (no AMD GPU) shows the switch disabled.
 - **VPN.** See "Network and VPN".
 - **Terminal and TalkBack/BackTalk.** The terminal view exposes the screen as text with the cursor as the selection
   (`ui/Accessibility.kt`, `ScreenText`), and speaks changes itself (`ScreenAnnouncer`): typed or erased characters at
@@ -839,6 +887,8 @@ and `CONFIG_BINFMT_MISC`.
 
 ## Limits
 
+- **Devices** (the classes, the USB devices in every container, the cameras, raw ALSA) were written by reading only,
+  with no compiler run, by the owner's order before the OTA.
 - **Written without a device run yet**: the memory limits and OOM scores (Memory), the snapd pin, the ROCm, uinput
   and TUN switches, the serial ports and HID raw nodes of a shared USB device, and OSC 7, 8 and 52 were checked
   statically only (the daemon compiled with clang -Wall -Wextra -Werror, the app with `tools/typecheck.sh`).

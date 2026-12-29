@@ -122,4 +122,18 @@
     <string name="install_note_ubuntu">Firefox, Chromium и Thunderbird из apt в Ubuntu здесь не работают. Установите их из Flathub через Flatpak.</string>
     <string name="setting_osc52_read">Программы могут читать буфер обмена</string>
     <string name="setting_osc52_read_hint">Программы в терминале, в том числе по SSH, смогут читать скопированное.</string>
+    <string name="error_usb_disabled">USB-устройства отключены для этого контейнера. Включите их в разделе управления контейнерами.</string>
+    <string name="device_automatic">Доступно всем запущенным контейнерам Linux.</string>
+    <string name="device_classes_heading">Устройства для приложений Linux</string>
+    <string name="device_class_gpu">Видеокарты (все GPU)</string>
+    <string name="device_class_kfd">ROCm для вычислений на GPU AMD</string>
+    <string name="device_class_kvm">KVM для виртуальных машин</string>
+    <string name="device_class_usb">USB-устройства</string>
+    <string name="device_class_serial">Последовательные порты</string>
+    <string name="device_class_hidraw">Ключи безопасности и HID-устройства</string>
+    <string name="device_class_input">Геймпады и рули</string>
+    <string name="device_class_uinput">Виртуальные клавиатуры, мыши и геймпады</string>
+    <string name="device_class_tun">Сетевые туннели</string>
+    <string name="device_class_camera">Камеры</string>
+    <string name="device_class_alsa">Звуковые карты напрямую (Android теряет звук, пока они заняты)</string>
 </resources>

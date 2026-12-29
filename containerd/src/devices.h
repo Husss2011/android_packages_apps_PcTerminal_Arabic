@@ -12,7 +12,7 @@
 #define DISKS_MAX 16
 #define DISK_PARTS_MAX 16
 #define NODE_PATH_MAX 40
-#define NODES_MAX 64
+#define NODES_MAX 256
 #define MOUNTINFO_MAX (1 << 20)
 
 struct usb_device {
@@ -51,6 +51,8 @@ int is_disk_name(const char *name);
 int is_part_name(const char *name);
 /* "/dev/bus/usb/001/004" */
 void build_usb_node_path(int bus, int dev, char *out, size_t cap);
+/* "/dev/bus/usb/001/004" */
+int is_usb_node_path(const char *path);
 /* ttyUSB, ttyACM or hidraw followed by one to three digits: a node of a USB device's interface. */
 int is_usb_child_name(const char *name);
 /* "/dev/ttyUSB0", "/dev/ttyACM1", "/dev/hidraw2" */

@@ -122,4 +122,18 @@
     <string name="install_note_ubuntu">No Ubuntu, o Firefox, o Chromium e o Thunderbird do apt não funcionam aqui. Instale pelo Flathub com o Flatpak.</string>
     <string name="setting_osc52_read">Programas podem ler a área de transferência</string>
     <string name="setting_osc52_read_hint">Programas no terminal, inclusive por SSH, podem ler o que você copiou.</string>
+    <string name="error_usb_disabled">Os dispositivos USB estão desligados neste contêiner. Ligue em Gerenciar contêineres.</string>
+    <string name="device_automatic">Disponível para todos os contêineres Linux em execução.</string>
+    <string name="device_classes_heading">Dispositivos para apps Linux</string>
+    <string name="device_class_gpu">Placas de vídeo (todas as GPUs)</string>
+    <string name="device_class_kfd">ROCm para computação na GPU AMD</string>
+    <string name="device_class_kvm">KVM para máquinas virtuais</string>
+    <string name="device_class_usb">Dispositivos USB</string>
+    <string name="device_class_serial">Portas seriais</string>
+    <string name="device_class_hidraw">Chaves de segurança e dispositivos HID</string>
+    <string name="device_class_input">Controles de jogo e volantes</string>
+    <string name="device_class_uinput">Teclados, mouses e controles virtuais</string>
+    <string name="device_class_tun">Túneis de rede</string>
+    <string name="device_class_camera">Câmeras</string>
+    <string name="device_class_alsa">Placas de som direto (o Android perde o som enquanto estiverem em uso)</string>
 </resources>

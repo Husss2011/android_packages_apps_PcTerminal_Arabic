@@ -203,7 +203,9 @@ int open_uevent_socket(void)
 /* A uevent is "action@path", then KEY=value pairs, all separated by NUL. */
 static int is_device_event(const char *buf, size_t len)
 {
-	static const char *const SUBSYSTEMS[] = { "SUBSYSTEM=usb", "SUBSYSTEM=block", "SUBSYSTEM=input" };
+	static const char *const SUBSYSTEMS[] = { "SUBSYSTEM=usb",   "SUBSYSTEM=block",       "SUBSYSTEM=input", "SUBSYSTEM=hidraw",
+						  "SUBSYSTEM=tty",   "SUBSYSTEM=video4linux", "SUBSYSTEM=media", "SUBSYSTEM=sound",
+						  "SUBSYSTEM=misc", "SUBSYSTEM=kfd" };
 	for (size_t i = 0; i < sizeof SUBSYSTEMS / sizeof *SUBSYSTEMS; i++)
 		if (memmem(buf, len, SUBSYSTEMS[i], strlen(SUBSYSTEMS[i])))
 			return 1;

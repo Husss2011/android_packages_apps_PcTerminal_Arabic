@@ -41,6 +41,7 @@ struct plan_input {
 	const char *system_fonts; /* /system/fonts, or NULL */
 	const char *product_fonts;
 	const char *own_home; /* host folder of the container's own home (build_own_home_path), or NULL: the home is the storage */
+	int is_gpu_hidden;    /* the container's GPU class is off (store.h): no /dev/dri */
 };
 
 /* Where Android's storage is inside a container with its own home. */

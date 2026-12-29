@@ -72,9 +72,9 @@ class ContainerClient<F>(private val transport: Transport<F>) {
                 reply["screen_reader"] == true,
                 reply["kvm_available"] == true,
                 reply.long("gamepad_nodes")?.toInt() ?: 0,
-                isKfd = reply["kfd"] == true,
-                isUinput = reply["uinput"] == true,
-                isTun = reply["tun"] == true,
+                isKfd = reply["kfd"] != false,
+                isUinput = reply["uinput"] != false,
+                isTun = reply["tun"] != false,
                 isKfdAvailable = reply["kfd_available"] == true,
             )
         }
@@ -110,6 +110,10 @@ class ContainerClient<F>(private val transport: Transport<F>) {
     fun stop(name: String): DaemonResult<Unit> = request(mapOf("cmd" to "stop", "name" to name)) { }
 
     fun delete(name: String): DaemonResult<Unit> = request(mapOf("cmd" to "delete", "name" to name)) { }
+
+    /** Turns one device class of [name] on or off (README, "Devices"). */
+    fun setDeviceClass(name: String, deviceClass: String, isOn: Boolean): DaemonResult<Container> =
+        request(mapOf("cmd" to "container_devices", "name" to name, deviceClass to isOn)) { reply -> reply.containerOf() }
 
     fun rename(name: String, newName: String): DaemonResult<Container> =
         request(mapOf("cmd" to "rename", "name" to name, "new_name" to newName)) { reply -> reply.containerOf() }
@@ -211,6 +215,7 @@ private fun Map<*, *>.toContainer(): Container? {
         this["user"] as? String ?: "",
         ContainerState.fromCode(this["state"]),
         this["own_home"] == true,
+        (this["devices"] as? Map<*, *>).orEmpty().entries.mapNotNull { (k, v) -> (k as? String)?.let { it to (v == true) } }.toMap(),
     )
 }
 
@@ -226,6 +231,7 @@ private fun Map<*, *>.toUsbDevice(): UsbDevice? {
         this["storage"] == true,
         this["android_mounted"] == true,
         this["container"] as? String,
+        this["automatic"] == true,
     )
 }
 

@@ -20,6 +20,26 @@
 
 /* ---- config.json ---------------------------------------------------------------------- */
 
+const char *const DEVICE_CLASS_NAMES[DEVICE_CLASS_COUNT] = {
+	[DEVICE_GPU] = "gpu",	 [DEVICE_KFD] = "kfd",	   [DEVICE_KVM] = "kvm",       [DEVICE_USB] = "usb",
+	[DEVICE_SERIAL] = "serial", [DEVICE_HIDRAW] = "hidraw", [DEVICE_INPUT] = "input",   [DEVICE_UINPUT] = "uinput",
+	[DEVICE_TUN] = "tun",	 [DEVICE_CAMERA] = "camera", [DEVICE_ALSA] = "alsa",
+};
+
+void init_device_classes(struct device_classes *d)
+{
+	for (int i = 0; i < DEVICE_CLASS_COUNT; i++)
+		d->is_on[i] = i != DEVICE_ALSA;
+}
+
+/* A container made before the classes, or a class added later, gets the default. */
+static void read_device_classes(const struct json *devices, struct device_classes *d)
+{
+	init_device_classes(d);
+	for (int i = 0; devices && i < DEVICE_CLASS_COUNT; i++)
+		d->is_on[i] = json_bool(devices, DEVICE_CLASS_NAMES[i], d->is_on[i]);
+}
+
 int save_container_config(const char *path, const struct container *c)
 {
 	struct jw w;
@@ -31,6 +51,11 @@ int save_container_config(const char *path, const struct container *c)
 	jw_key_int(&w, "created", c->created);
 	jw_key_string(&w, "user", c->user);
 	jw_key_bool(&w, "own_home", c->own_home);
+	jw_key(&w, "devices");
+	jw_begin_object(&w);
+	for (int i = 0; i < DEVICE_CLASS_COUNT; i++)
+		jw_key_bool(&w, DEVICE_CLASS_NAMES[i], c->devices.is_on[i]);
+	jw_end_object(&w);
 	jw_key(&w, "uid_map");
 	jw_begin_object(&w);
 	jw_key_int(&w, "inside", 0);
@@ -61,6 +86,7 @@ static int read_config_json(const struct json *j, struct container *c)
 		return -1;
 	c->id_base = (unsigned)outside;
 	c->own_home = json_bool(j, "own_home", 0);
+	read_device_classes(json_find(j, "devices"), &c->devices);
 	return is_valid_user_name(c->user) ? 0 : -1;
 }
 

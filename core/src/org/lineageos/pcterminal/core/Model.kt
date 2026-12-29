@@ -18,7 +18,17 @@ data class Container(
     val state: ContainerState,
     /** /home/<user> is the container's own folder; Android's files are in /mnt/android (README, "Own home"). */
     val isOwnHome: Boolean = false,
-)
+    /** The device classes it gets (README, "Devices"), by the protocol's name; a class missing here is on. */
+    val devices: Map<String, Boolean> = emptyMap(),
+) {
+    fun hasDeviceClass(name: String): Boolean = devices[name] ?: (name != DeviceClasses.ALSA)
+}
+
+/** The container_devices classes (PROTOCOL.md), in the order the manage page lists them. */
+object DeviceClasses {
+    const val ALSA = "alsa"
+    val ALL = listOf("gpu", "kfd", "kvm", "usb", "serial", "hidraw", "input", "uinput", "tun", "camera", ALSA)
+}
 
 data class ContainerStats(
     val state: ContainerState,
@@ -38,6 +48,8 @@ data class UsbDevice(
     val isStorage: Boolean,
     val isAndroidMounted: Boolean,
     val container: String?,
+    /** Not storage: every running container with the USB class on has it already (README, "Devices"). */
+    val isAutomatic: Boolean = false,
 ) {
     /** The id as lsusb writes it. */
     val id: String get() = "$vendor:$product"
@@ -107,6 +119,7 @@ enum class ContainerError(val code: String) {
     NO_DEVICE("no_device"),
     BUSY("busy"),
     SHARE_FAILED("share_failed"),
+    DISABLED("disabled"),
     UNSUPPORTED("unsupported"),
     PROVISION_FAILED("provision_failed"),
     PROVISION_OFFLINE("provision_offline"),

@@ -7,7 +7,7 @@
 #include "devices.h"
 #include "server.h"
 
-#define HOLDERS_MAX 256
+#define HOLDERS_MAX 1024
 
 struct node_holder {
 	unsigned user;
