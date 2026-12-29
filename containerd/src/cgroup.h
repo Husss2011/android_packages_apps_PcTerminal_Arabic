@@ -56,6 +56,9 @@ int find_init_pid(const char *cgroup_dir, const char *proc);
 /* The base name of argv[0] of each process of the group and the groups below it (cgroup.procs order), each followed
  * by '\n', into out; the number of names, or -1 when the group cannot be read. Names that do not fit are left out. */
 int list_group_programs(const char *cgroup_dir, const char *proc, char *out, size_t cap);
+/* Whether a process of the group or the groups below it runs program (argv[0]'s base name) with no argument that
+ * ends with one of excluded (NULL-ended): a session dbus-daemon, not the system's (--system). */
+int has_group_program_without(const char *cgroup_dir, const char *proc, const char *program, const char *const *excluded);
 /* The pid of a host process inside its own pid namespace (last NSpid field); -1 when unknown. */
 int find_ns_pid(const char *proc, int pid);
 void read_cgroup_stats(const char *cgroup_dir, struct cgroup_stats *s);

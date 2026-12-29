@@ -782,7 +782,8 @@ keyring's own prompt again.
 ### Printing
 
 Apps that print through CUPS (LibreOffice, Qt, GTK without the portal) get a printer named Android. New containers
-get CUPS with the base packages (Debian: `cups-daemon`, `cups-client`). When `cupsd` is in the rootfs, the session's
+get CUPS with the base packages (Debian: `cups-daemon`, `cups-client`; Debian and Ubuntu also get `dbus-user-session`,
+see systemd). When `cupsd` is in the rootfs, the session's
 `cups` piece runs `cupsd -f` as root (no systemd starts it), after copying PcWayland's backend from the X11 bundle,
 `/run/pc-x11/lib/cups/backend/android` on the host side, to `/usr/lib/cups/backend/android` (0700, the container's
 root's: CUPS refuses a backend root does not own, and the bundle's files show as nobody) and writing
@@ -833,13 +834,16 @@ The `user-manager` piece (as root, `session.c`, `USER_MANAGER_SCRIPT`; it ends a
   `systemctl daemon-reload` when it wrote a drop-in, and `systemctl start user@1000.service`.
 
 When the distro has the user's `dbus.socket` (Fedora and Arch with D-Bus; Debian and Ubuntu with
-`dbus-user-session`, which is not in their images: install it in the container), the session bus is the one the user's
+`dbus-user-session`, one of the base packages of new containers since 2026-12-29; an older container gets it from
+**Install sound and graphics** or `apt install dbus-user-session`), the session bus is the one the user's
 manager serves at `unix:path=/run/user/1000/bus`, and systemd registers `org.freedesktop.systemd1` on it. The `bus`
 piece then waits up to 30 s for that socket and steps aside when it appears; only when it does not (the manager did
 not start) it runs our `dbus-daemon` as before. The session's pieces (notifications, portal, tray, media players,
 keyring, sound devices, cameras) already wait for the bus, so they connect to systemd's. Without `dbus-user-session`
 on Debian or Ubuntu, `systemd --user` runs but never joins our bus, so `org.freedesktop.systemd1` is still missing
-there. The `user-environment` piece (as the user) then waits for the manager (at most 90 s) and hands it the
+there. The bus piece counts as running only for a `dbus-daemon` without `--system` (or a `.../system.conf`
+configuration) in its arguments (`has_group_program_without` in `cgroup.c`), so a system bus that a container or a
+person runs is never taken for the session's. The `user-environment` piece (as the user) then waits for the manager (at most 90 s) and hands it the
 session's environment with `systemctl --user import-environment` (`DISPLAY`, `WAYLAND_DISPLAY`, `XDG_SESSION_TYPE`,
 `XDG_CURRENT_DESKTOP`, `XDG_DATA_DIRS`, `XDG_DESKTOP_PORTAL_DIR`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, the Qt
 variables, `XCURSOR_SIZE`, `PULSE_SERVER`, `BROWSER`, `PC_STORAGE`, `FLATPAK_USER_DIR`, `LANG`, `PATH`), so user units

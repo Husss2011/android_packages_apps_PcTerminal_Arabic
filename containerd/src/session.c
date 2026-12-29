@@ -407,6 +407,15 @@ static void build_user_environment(struct command *c, program_paths paths)
 		   "PULSE_SERVER BROWSER PC_STORAGE FLATPAK_USER_DIR LANG PATH\n");
 }
 
+/* The bus piece runs while a dbus-daemon of the session's runs: one started with --system (or the system's
+ * configuration) is the system bus, which a container's own D-Bus or a person may run, and is not it. ("pc-session-bus"
+ * in the table is no process name: this test decides.) */
+static int is_session_bus_running(const struct session_target *t)
+{
+	static const char *const SYSTEM_ARGS[] = { "--system", "/system.conf", NULL };
+	return has_group_program_without(t->cgroup_dir, t->env->proc, "dbus-daemon", SYSTEM_ARGS);
+}
+
 /* ---- the keyring (README, "Keyring") ------------------------------------------------------------- */
 
 /* The login keyring's password, made at the first start and kept in the rootfs (it goes with the container's backups),
@@ -672,9 +681,9 @@ static const struct piece PIECES[] = {
 	{ "flatpak-repo", { "flatpak" }, { { { "flatpak" }, build_flatpak_repo, 0 } }, NULL, 1, has_flatpak_repo },
 	{ "flatpak-user-remote", { "flatpak" }, { { { "flatpak" }, build_flatpak_user_remote, 0 } }, NULL, 0, has_flatpak_user_remote },
 	{ "bus",
-	  { "dbus-daemon" },
+	  { "pc-session-bus" },
 	  { { { "dbus-daemon" }, build_dbus_daemon, 0 }, { { "dbus-daemon" }, build_bundle_dbus_daemon, 1 } },
-	  NULL, 0, NULL },
+	  NULL, 0, is_session_bus_running },
 	{ "user-environment", { "pc-user-environment" }, { { { "sh", "systemctl" }, build_user_environment, 0 } }, NULL, 0, is_user_manager_off },
 	{ "keyring", { "gnome-keyring-daemon" }, { { { "gnome-keyring-daemon" }, build_keyring, 0 } }, write_keyring_secret, 0, NULL },
 	{ "cups", { "cupsd" }, { { { "cupsd" }, build_cupsd, 0 } }, write_cups_files, 1, NULL },

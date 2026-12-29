@@ -50,6 +50,9 @@ struct base_profile {
  * bring them. dconf is GSettings' backend: without it Android's dark mode, accent, font size and clock never stick
  * (README, "Android's settings"). gnome-keyring and libsecret keep the passwords of VS Code, Chrome and Element (the
  * session unlocks it, README "Keyring"); CUPS lets LibreOffice and Qt apps print through Android (README, "Printing").
+ * dbus-user-session (Debian and Ubuntu; the others ship the user's dbus.socket with D-Bus) gives systemd --user its
+ * session bus in a container started with systemd, where apps find org.freedesktop.systemd1 on it (README, "systemd");
+ * without systemd it changes nothing.
  */
 
 static const struct base_profile APT = {
@@ -59,7 +62,7 @@ static const struct base_profile APT = {
 	"pipewire pipewire-pulse wireplumber",
 	"libpipewire-0.3-modules libspa-0.2-modules pipewire-alsa libpulse0 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 "
 	"libgl1 libegl1 libgles2 libgbm1 libwayland-egl1 mesa-vulkan-drivers mesa-va-drivers intel-media-va-driver i965-va-driver vainfo "
-	"xdg-desktop-portal dconf-gsettings-backend gnome-keyring libsecret-1-0 cups-daemon cups-client",
+	"xdg-desktop-portal dconf-gsettings-backend gnome-keyring libsecret-1-0 cups-daemon cups-client dbus-user-session",
 	"apt-get -s -o Debug::NoLocking=1 dist-upgrade 2>/dev/null | grep -c '^Inst '",
 	"apt-get -y -o Dpkg::Options::=--force-confold dist-upgrade",
 };

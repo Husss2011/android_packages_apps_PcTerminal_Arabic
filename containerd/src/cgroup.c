@@ -238,6 +238,64 @@ static int add_group_programs(const char *dir, int depth, void *ctx)
 	return visit_subgroups(dir, depth, add_group_programs, ctx);
 }
 
+struct program_search {
+	const char *proc;
+	const char *program;
+	const char *const *excluded; /* NULL ends it */
+};
+
+/* An argument that ends with one of the excluded words ("--system", "/system.conf"). */
+static int is_excluded_arg(const char *arg, const char *const *excluded)
+{
+	size_t n = strlen(arg);
+	for (const char *const *w = excluded; *w; w++) {
+		size_t m = strlen(*w);
+		if (n >= m && !strcmp(arg + n - m, *w))
+			return 1;
+	}
+	return 0;
+}
+
+/* cmdline holds n bytes of NUL-separated arguments, the last one ended too. */
+static int is_wanted_cmdline(const char *cmdline, size_t n, const struct program_search *s)
+{
+	const char *slash = strrchr(cmdline, '/');
+	if (strcmp(slash ? slash + 1 : cmdline, s->program))
+		return 0;
+	for (const char *a = cmdline + strlen(cmdline) + 1; a < cmdline + n; a += strlen(a) + 1)
+		if (is_excluded_arg(a, s->excluded))
+			return 0;
+	return 1;
+}
+
+static int find_wanted_program(const char *dir, int depth, void *ctx)
+{
+	static char text[PROCS_MAX];
+	char path[PATH_MAX], cmdline[4096];
+	const struct program_search *s = ctx;
+	if (read_procs(dir, text, sizeof text))
+		return 0;
+	for (char *save = NULL, *tok = strtok_r(text, "\n", &save); tok; tok = strtok_r(NULL, "\n", &save)) {
+		snprintf(path, sizeof path, "%s/%s/cmdline", s->proc, tok);
+		int fd = open(path, O_RDONLY | O_CLOEXEC);
+		ssize_t n = fd >= 0 ? read(fd, cmdline, sizeof cmdline - 1) : -1;
+		if (fd >= 0)
+			close(fd);
+		if (n <= 0)
+			continue;
+		cmdline[n] = 0;
+		if (is_wanted_cmdline(cmdline, (size_t)n, s))
+			return 1;
+	}
+	return visit_subgroups(dir, depth, find_wanted_program, ctx);
+}
+
+int has_group_program_without(const char *cgroup_dir, const char *proc, const char *program, const char *const *excluded)
+{
+	struct program_search s = { proc, program, excluded };
+	return find_wanted_program(cgroup_dir, 0, &s) > 0;
+}
+
 int list_group_programs(const char *cgroup_dir, const char *proc, char *out, size_t cap)
 {
 	static char text[PROCS_MAX];
