@@ -262,6 +262,31 @@ static void build_mpris(struct command *c, program_paths paths) { add_arg(c, "%s
  * picker, screenshots, printing, inhibit and Android's look through the compositor's bridge. */
 static void build_portal(struct command *c, program_paths paths) { add_arg(c, "%s", paths[0]); }
 
+/* ---- Android's sound devices and cameras (PcWayland's x11/pc-audio and x11/pc-camera) ------------------------ */
+
+/* The programs of the session seen at this round's start (start_session sets it under its lock): the audio piece
+ * looks at the portal in it. */
+static const char *round_programs = "";
+
+static int has_line(const char *text, const char *line);
+static int find_bundle_program(const char *bundle, const char *name, char *out, size_t cap);
+
+/* Android's sound devices as PipeWire sinks and sources (x11/pc-audio); it waits for PipeWire and the bridge, and a
+ * second one finds its lock taken and ends. */
+static void build_audio(struct command *c, program_paths paths) { add_arg(c, "%s", paths[0]); }
+
+/* pc-portal starts pc-audio itself, with its log (/var/tmp/pc-portal.log), once it has the session bus. So the piece
+ * is left to it while the portal is about to start in this round (not running yet, and in the bundle); it only starts
+ * pc-audio when the portal already ran without it, or the bundle has no portal. */
+static int is_audio_left_to_portal(const struct session_target *t)
+{
+	char path[PROGRAM_PATH_MAX];
+	return !has_line(round_programs, "pc-portal") && !find_bundle_program(t->env->x11_bundle, "pc-portal", path, sizeof path);
+}
+
+/* Android's cameras as PipeWire camera nodes (PcWayland's x11/pc-camera); it waits for PipeWire and the bridge. */
+static void build_camera(struct command *c, program_paths paths) { add_arg(c, "%s", paths[0]); }
+
 /* ---- the screen reader ------------------------------------------------------------------------ */
 
 /* Orca, when the person asked for a screen reader with the session (features, PROTOCOL.md). It gets its keys from
@@ -570,6 +595,8 @@ static const struct piece PIECES[] = {
 	{ "portal", { "pc-portal" }, { { { "pc-portal" }, build_portal, 1 } }, NULL, 0, NULL },
 	{ "screen-reader", { "orca" }, { { { "orca" }, build_screen_reader, 0 } }, NULL, 0, is_screen_reader_off },
 	{ "sound", { "pipewire" }, { { { "pipewire" }, build_pipewire, 0 } }, write_audio_conf, 0, NULL },
+	{ "camera", { "pc-camera" }, { { { "pc-camera" }, build_camera, 1 } }, NULL, 0, NULL },
+	{ "audio", { "pc-audio" }, { { { "pc-audio" }, build_audio, 1 } }, NULL, 0, is_audio_left_to_portal },
 	{ "x11",
 	  { "xwayland-satellite" },
 	  { { { "xwayland-satellite", "Xwayland" }, build_satellite, 1 }, { { "xwayland-satellite", "Xwayland" }, build_satellite, 0 } },
@@ -666,6 +693,7 @@ int start_session(const struct session_target *t)
 	int started = 0;
 	/* Requests are served by one process per connection: two execs at once must not both start a piece. */
 	flock(t->root_fd, LOCK_EX);
+	round_programs = programs;
 	if (list_group_programs(t->cgroup_dir, t->env->proc, programs, sizeof programs) >= 0)
 		for (size_t i = 0; i < sizeof PIECES / sizeof *PIECES; i++)
 			started += !(PIECES[i].is_done && PIECES[i].is_done(t)) && !is_running(&PIECES[i], programs) &&

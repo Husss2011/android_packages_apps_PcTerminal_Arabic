@@ -73,6 +73,14 @@ int list_apps(int root_fd, const char *locale, struct desktop_app **apps);
 /* The same over every XDG data folder of places (README, "Launcher entries"); with_hidden keeps the
  * NoDisplay=true apps. An id found first hides the same id further on, whatever its file says. */
 int list_apps_in(const struct app_places *places, const char *locale, int with_hidden, struct desktop_app **apps);
+/* The applications/ folders list_apps_in reads, best first, as paths inside the container (watch_apps, PROTOCOL.md);
+ * the count, at most cap. */
+#define APP_DIRS_MAX 12
+#define APP_DIR_MAX 512
+int list_app_dirs(const struct app_places *places, char dirs[][APP_DIR_MAX], int cap);
+/* A path inside the container opened as list_apps_in opens it: below home_fd when it is under the home, else below
+ * root_fd (inroot.h); -1 and errno on failure. */
+int open_app_place(const struct app_places *places, const char *path, int flags);
 /* The XDG Autostart entries of places (README, "Autostart"): the autostart/ folders of XDG_CONFIG_HOME (~/.config),
  * then XDG_CONFIG_DIRS (/etc/xdg). The first file of a name wins, so the user's copy replaces or (Hidden=true,
  * X-GNOME-Autostart-enabled=false) turns off a system one. OnlyShowIn/NotShowIn, TryExec and Terminal=true (no

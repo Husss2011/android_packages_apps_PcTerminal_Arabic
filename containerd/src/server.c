@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include "accounts.h"
+#include "appwatch.h"
 #include "audio.h"
 #include "autostart.h"
 #include "backup.h"
@@ -1169,28 +1170,43 @@ static const char *read_log_tail(int root, const char *rel, char *out, size_t ca
 	return line ? line + 1 : out;
 }
 
-/* The container's logs for Diagnostics: its sound and graphics log (basepkgs.h), then the portal's; NULL when it has
- * neither. */
+/* The container's logs for Diagnostics, in this order: its sound and graphics log (basepkgs.h), the session's (autostart.h,
+ * the portal's), then PcWayland's camera bridge's (x11/pc-camera writes it). Each but the first comes under a
+ * "--- /<path> ---" line. */
+#define CAMERA_LOG "var/tmp/pc-camera.log"
+#define CAMERA_LOG_TAIL 8192
+static const struct {
+	const char *rel;
+	size_t tail; /* at most BASE_LOG_TAIL */
+} CONTAINER_LOGS[] = { { BASE_LOG, BASE_LOG_TAIL }, { SESSION_LOG, PORTAL_LOG_TAIL }, { CAMERA_LOG, CAMERA_LOG_TAIL } };
+#define CONTAINER_LOGS_MAX (BASE_LOG_TAIL + PORTAL_LOG_TAIL + CAMERA_LOG_TAIL + 256)
+
+/* NULL when the container has none of them. */
 static const char *read_container_logs(struct request *q, const struct container *c, char *out, size_t cap)
 {
-	static char base[BASE_LOG_TAIL], portal[PORTAL_LOG_TAIL];
-	int root = open_rootfs(q, c);
-	const char *base_log = read_log_tail(root, BASE_LOG, base, sizeof base);
-	const char *portal_log = read_log_tail(root, SESSION_LOG, portal, sizeof portal);
+	static char tail[BASE_LOG_TAIL];
+	int root = open_rootfs(q, c), found = 0;
+	size_t used = 0;
+	*out = 0;
+	for (size_t i = 0; i < sizeof CONTAINER_LOGS / sizeof *CONTAINER_LOGS && used + 1 < cap; i++) {
+		const char *log = read_log_tail(root, CONTAINER_LOGS[i].rel, tail, CONTAINER_LOGS[i].tail);
+		if (!log)
+			continue;
+		int n = snprintf(out + used, cap - used, "%s%s%s%s", i ? "\n--- /" : "", i ? CONTAINER_LOGS[i].rel : "",
+				 i ? " ---\n" : "", log);
+		used = n < 0 || (size_t)n >= cap - used ? cap - 1 : used + (size_t)n;
+		found = 1;
+	}
 	if (root >= 0)
 		close(root);
-	if (!base_log && !portal_log)
-		return NULL;
-	snprintf(out, cap, "%s%s%s", base_log ? base_log : "", portal_log ? "\n--- /" SESSION_LOG " ---\n" : "",
-		 portal_log ? portal_log : "");
-	return out;
+	return found ? out : NULL;
 }
 
 /* The logs of the user's containers, for the Diagnostics log zip. */
 static const char *handle_base_logs(struct request *q)
 {
 	static struct container list[CONTAINERS_MAX];
-	static char text[BASE_LOG_TAIL + PORTAL_LOG_TAIL + 64];
+	static char text[CONTAINER_LOGS_MAX];
 	int n = list_containers(&q->st, q->user, list, CONTAINERS_MAX);
 	struct jw w;
 	begin_reply(q, &w);
@@ -2273,6 +2289,160 @@ static const char *handle_container_devices(struct request *q)
 	return NULL;
 }
 
+/* ---- app changes (PROTOCOL.md, "watch_apps") ------------------------------------------------ */
+
+#define APPS_RESCAN_MS 1000  /* a container that started or stopped is seen within this */
+#define APPS_COALESCE_MS 500 /* the file changes of one container within this make one event */
+
+struct apps_watcher {
+	struct request *q;
+	struct app_watch w;
+	long long due_ms[APP_WATCH_SLOTS]; /* when the slot's coalesced event goes out; 0 for none */
+};
+
+static void send_apps_changed(const struct request *q, const char *name, const char *reason)
+{
+	struct jw w;
+	jw_init(&w);
+	jw_begin_object(&w);
+	jw_key_int(&w, "id", q->id);
+	jw_key_string(&w, "event", "apps_changed");
+	jw_key_string(&w, "name", name);
+	jw_key_string(&w, "reason", reason);
+	send_reply(q, &w, -1);
+}
+
+/* The container's folders as apps reads them (open_places), watched; the slot, -1 when that failed. */
+static int watch_container_apps(struct apps_watcher *a, const struct container *c)
+{
+	struct opened_places o = { { -1, -1, "" }, "" };
+	int slot = open_places(a->q, c, &o) ? -1 : app_watch_add(&a->w, c->name, &o.places);
+	close_places(&o);
+	return slot;
+}
+
+static void forget_container_apps(struct apps_watcher *a, int slot)
+{
+	send_apps_changed(a->q, a->w.names[slot], "stopped");
+	app_watch_remove(&a->w, slot);
+	a->due_ms[slot] = 0;
+}
+
+/* Running containers are watched, and a stopped or deleted one is let go; with announces, each start and stop is an
+ * event. */
+static void sync_watched_containers(struct apps_watcher *a, int announces)
+{
+	static struct container list[CONTAINERS_MAX];
+	int is_kept[APP_WATCH_SLOTS] = { 0 };
+	int n = list_containers(&a->q->st, a->q->user, list, CONTAINERS_MAX);
+	for (int i = 0; i < n; i++) {
+		if (find_running_init(a->q, list[i].name) <= 0)
+			continue;
+		int slot = app_watch_find(&a->w, list[i].name);
+		int is_new = slot < 0;
+		slot = is_new ? watch_container_apps(a, &list[i]) : slot;
+		if (slot < 0)
+			continue;
+		is_kept[slot] = 1;
+		if (is_new && announces)
+			send_apps_changed(a->q, list[i].name, "started");
+	}
+	for (int slot = 0; slot < APP_WATCH_SLOTS; slot++)
+		if (*a->w.names[slot] && !is_kept[slot])
+			forget_container_apps(a, slot);
+}
+
+/* Watches again the containers whose folders came or went; one that has more applications/ folders now may have new
+ * apps in them. */
+static void rearm_containers(struct apps_watcher *a, const int *rearm, int *changed)
+{
+	struct container c;
+	for (int slot = 0; slot < APP_WATCH_SLOTS; slot++) {
+		if (!rearm[slot] || !*a->w.names[slot])
+			continue;
+		int before = a->w.targets[slot];
+		if (find_container(&a->q->st, a->q->user, a->w.names[slot], &c) || watch_container_apps(a, &c) != slot) {
+			forget_container_apps(a, slot);
+			continue;
+		}
+		changed[slot] |= a->w.targets[slot] > before;
+	}
+}
+
+static void read_app_changes(struct apps_watcher *a, long long now)
+{
+	int changed[APP_WATCH_SLOTS] = { 0 }, rearm[APP_WATCH_SLOTS] = { 0 };
+	app_watch_read(&a->w, changed, rearm);
+	rearm_containers(a, rearm, changed);
+	for (int slot = 0; slot < APP_WATCH_SLOTS; slot++)
+		if (changed[slot] && *a->w.names[slot] && !a->due_ms[slot])
+			a->due_ms[slot] = now + APPS_COALESCE_MS;
+}
+
+/* Sends the events that are due; the time of the next one, 0 when none waits. */
+static long long send_due_changes(struct apps_watcher *a, long long now)
+{
+	long long next = 0;
+	for (int slot = 0; slot < APP_WATCH_SLOTS; slot++) {
+		if (!a->due_ms[slot])
+			continue;
+		if (a->due_ms[slot] <= now) {
+			send_apps_changed(a->q, a->w.names[slot], "files");
+			a->due_ms[slot] = 0;
+			continue;
+		}
+		next = !next || a->due_ms[slot] < next ? a->due_ms[slot] : next;
+	}
+	return next;
+}
+
+static void send_watching(const struct request *q, const struct app_watch *w)
+{
+	struct jw out;
+	begin_reply(q, &out);
+	jw_key(&out, "containers");
+	jw_begin_array(&out);
+	for (int slot = 0; slot < APP_WATCH_SLOTS; slot++)
+		if (*w->names[slot])
+			jw_string(&out, w->names[slot]);
+	jw_end_array(&out);
+	send_reply(q, &out, -1);
+}
+
+/* The reply, then apps_changed events on the same connection until the client hangs up or sends anything: the
+ * launcher (PcWayland's AppWatch) reads apps again when a container's desktop files change, instead of polling. */
+static const char *handle_watch_apps(struct request *q)
+{
+	static struct apps_watcher a;
+	if (!q->s->has_cancel_fd)
+		return fail(q, "bad_request", "watch_apps needs a connection of its own");
+	memset(&a, 0, sizeof a);
+	a.q = q;
+	if (app_watch_init(&a.w))
+		return fail(q, "io", "inotify is not available");
+	sync_watched_containers(&a, 0);
+	send_watching(q, &a.w);
+	long long next_rescan = read_clock_ms() + APPS_RESCAN_MS;
+	for (;;) {
+		long long now = read_clock_ms();
+		long long due = send_due_changes(&a, now);
+		long long wake = due && due < next_rescan ? due : next_rescan;
+		struct pollfd p[2] = { { a.w.fd, POLLIN, 0 }, { q->s->cancel_fd, POLLIN, 0 } };
+		(void)poll(p, 2, wake > now ? (int)(wake - now) : 0);
+		if (is_request_cancelled(q))
+			break;
+		now = read_clock_ms();
+		if (p[0].revents & POLLIN)
+			read_app_changes(&a, now);
+		if (now >= next_rescan) {
+			sync_watched_containers(&a, 1);
+			next_rescan = now + APPS_RESCAN_MS;
+		}
+	}
+	app_watch_close(&a.w);
+	return NULL;
+}
+
 /* ---- dispatch --------------------------------------------------------------------------- */
 
 static const struct {
@@ -2287,6 +2457,7 @@ static const struct {
 	{ "export", handle_export }, { "import", handle_import }, { "kill", handle_kill }, { "base_logs", handle_base_logs },
 	{ "usb_list", handle_usb_list },	   { "usb_share", handle_usb_share },	  { "usb_unshare", handle_usb_unshare },
 	{ "disk_list", handle_disk_list },     { "disk_share", handle_disk_share },	  { "disk_unshare", handle_disk_unshare },
+	{ "watch_apps", handle_watch_apps },
 };
 
 static const char *dispatch(struct request *q)

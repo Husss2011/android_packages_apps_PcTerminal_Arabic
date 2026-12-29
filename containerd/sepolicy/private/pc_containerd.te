@@ -62,6 +62,8 @@ allow pc_containerd hal_graphics_allocator:fd use;
 #   and mount_setattr on /data/media (media_rw_data_file), writing /sys/fs/cgroup, and running the
 #   containers' programs, which then run in pc_containerd: they need a domain of their own
 #   (a type_transition on exec from pc_linux_data_file) that is not a coredomain.
+#   watch_apps (appwatch.c): `watch` (inotify) on the applications/ folders below /data/linux (pc_linux_data_file) and
+#   in the person's storage (media_rw_data_file), and on their parents while they are missing.
 #   the device nodes: `lock` on /data/linux (flock) and `watch` (inotify) on the marker file, `mounton` on the container's tmpfs files and folders (it makes /dev/bus/usb/BBB/DDD and
 #   /dev/sdX there), read of sysfs (/sys/bus/usb/devices, /sys/block) and, to read a disk's partition table again
 #   (BLKRRPART) and watch it with inotify, open and ioctl on block_device and vold_device blk_files, which

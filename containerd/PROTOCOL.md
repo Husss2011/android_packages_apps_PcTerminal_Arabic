@@ -39,7 +39,9 @@ Success: `{"id":N,"ok":true, ...results}`
 Failure: `{"id":N,"ok":false,"error":"<code>","message":"<English detail for logs>"}`. Clients show their
 own text for the `error` code; `message` is for logs only.
 
-Event (zero or more, before the final reply of the same id): `{"id":N,"event":"progress", ...}`
+Event (zero or more, before the final reply of the same id): `{"id":N,"event":"progress", ...}`. Two requests send
+their events after the reply, on a connection that stays theirs: `exec` with `track` (`exit`) and `watch_apps`
+(`apps_changed`).
 
 A request that is not valid JSON, has no integer `id` or no string `cmd` is answered with `"id":0` and
 `bad_request`.
@@ -98,7 +100,10 @@ On failure nothing is left behind. Errors: `bad_name`, `bad_user`, `exists`, `no
 
 Starts the container's init, then the session of the container's user: a D-Bus session bus, PipeWire with
 `pipewire-pulse`, and `xwayland-satellite` on `:0`, each only when its programs are in the container (README,
-"Session"), and applies the stored Android settings (see `settings`). A missing piece never fails the request. `dns` (optional, at most 3 IPv4 or IPv6 addresses) is written to the
+"Session"; also PcWayland's `pc-camera`, Android's cameras as PipeWire camera nodes, and `pc-audio`, Android's sound
+devices as PipeWire sinks and sources, when pc-portal has not started it), and applies the stored Android settings (see
+`settings`). Apps that open `/dev/video*` themselves do not get Android's cameras through `pc-camera`; the `camera`
+class of `container_devices` gives them the UVC nodes directly while Android does not use them. A missing piece never fails the request. `dns` (optional, at most 3 IPv4 or IPv6 addresses) is written to the
 container's `/etc/resolv.conf`, also when the container already runs (the network may have changed); without it the
 file is left as it is. `vpn_net_id` and `vpn_dns` (optional) name the active VPN: its netd network id (0 for none, at most 65535)
 and its name servers; with them the VPN policy is applied first (see `network`) and, when the containers follow the VPN now, `vpn_dns`
@@ -127,9 +132,10 @@ else (the script could not run, or failed without saying why).
 The end of every container's sound and graphics log (`/var/log/pc-base-packages.log`, see `provision`), for bug
 reports (PcDiagnostics puts them in its log zip): at most its last 16 KiB, from the first whole line. After it, under a
 `--- /var/tmp/pc-portal.log ---` line, the last 8 KiB of the session's portal log (PcWayland's pc-portal and the
-screen casts it starts write there; the session's pieces otherwise have their output on `/dev/null`). Only the
-caller's Android user's containers, running or not; a container with neither file (or where they are not regular
-files) is left out. A daemon older than this answers `bad_request`.
+screen casts it starts write there; the session's pieces otherwise have their output on `/dev/null`), then under a
+`--- /var/tmp/pc-camera.log ---` line the last 8 KiB of the camera bridge's log (PcWayland's pc-camera, see `start`).
+Only the caller's Android user's containers, running or not; a container with none of these files (or where they are
+not regular files) is left out. A daemon older than this answers `bad_request`.
 
 ### `network`
 
@@ -308,6 +314,34 @@ the result. Errors: `not_found`.
 Upgrades the distro's packages and both Flatpak installations in the background, starting a stopped container;
 `updates` shows `upgrading` until it ends, then the new counts and `failed`. Errors: `not_found`, `start_failed`,
 `unsupported` (no package manager the daemon knows).
+
+### `watch_apps`
+
+`{"id":45,"cmd":"watch_apps"}` -> `{"id":45,"ok":true,"containers":["debian","fedora"]}`, then on the same connection,
+for as long as it stays open:
+
+```json
+{"id":45,"event":"apps_changed","name":"debian","reason":"files"}
+```
+
+Tells the client when to read `apps` again (README, "App changes"), in place of polling. The reply lists the caller's
+running containers, which are watched from now on, in no particular order. Each event names one container of the
+caller's Android user and says why:
+
+- `files`: a `.desktop` file in one of the `applications/` folders `apps` reads was created (a link, as Flatpak exports
+  them), renamed into place, written or removed, or such a folder appeared or went away. The folders are those of
+  `apps`: `XDG_DATA_HOME` (default `~/.local/share`), `XDG_DATA_DIRS` (default `/usr/local/share:/usr/share`), then
+  `/var/lib/flatpak/exports/share` and `/var/lib/flatpak-user/exports/share`, each with `/applications`. The changes of
+  one container within 500 ms make one event.
+- `started`: the container started after the request and is watched from then on; read its apps.
+- `stopped`: the container stopped or was deleted and is no longer watched (`apps` still reads a stopped container).
+
+Starts and stops are seen within a second. Containers without an own home share the home folder, so a change there
+gives each of them an event. Any line the client sends, or hanging up, ends the watch; nothing more is sent. Give it a
+connection of its own: the daemon answers nothing else on it. The client keeps its own copy of the lists: it reads
+`apps` of every container once after the reply, then again for the container of each event. A daemon older than this
+answers `bad_request` (unknown command): keep polling then. Errors: `bad_request` (the connection is not a socket
+client of its own, which only happens in the host tests), `io` (no inotify).
 
 ### `container_devices`
 

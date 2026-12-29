@@ -16,7 +16,7 @@
 #define ICON_MAX_BYTES (4 * 1024 * 1024)
 #define APPS_MAX 2048
 #define GROUPS_MAX 16
-#define DATA_DIRS_MAX 12
+#define DATA_DIRS_MAX APP_DIRS_MAX
 
 /* ---- Exec ------------------------------------------------------------------------------- */
 
@@ -853,6 +853,21 @@ int list_autostart_in(const struct app_places *p, struct desktop_app **apps)
 	}
 	*apps = l.apps ? l.apps : calloc(1, sizeof **apps);
 	return *apps ? kept : -1;
+}
+
+int list_app_dirs(const struct app_places *p, char dirs[][APP_DIR_MAX], int cap)
+{
+	struct data_dirs d;
+	int count = 0;
+	find_data_dirs(p, &d);
+	for (int i = 0; i < d.count && count < cap; i++)
+		snprintf(dirs[count++], APP_DIR_MAX, "%s/applications", d.dirs[i]);
+	return count;
+}
+
+int open_app_place(const struct app_places *p, const char *path, int flags)
+{
+	return open_place(p, path, flags);
 }
 
 int list_apps(int root_fd, const char *locale, struct desktop_app **apps)

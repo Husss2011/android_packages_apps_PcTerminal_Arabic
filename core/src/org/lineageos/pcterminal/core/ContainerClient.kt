@@ -145,6 +145,29 @@ class ContainerClient<F>(private val transport: Transport<F>) {
     /** Upgrades the packages and Flatpak apps of [name] in the background; [updates] shows the progress. */
     fun upgrade(name: String): DaemonResult<Unit> = request(mapOf("cmd" to "upgrade", "name" to name)) { }
 
+    /**
+     * Follows the desktop files of the running containers (PROTOCOL.md, "watch_apps"): after the reply, [onChanged] gets
+     * each apps_changed event (the container and why: "files", "started" or "stopped") until the daemon hangs up or this
+     * connection is closed. Blocks all that time: give it a connection of its own. The result is the containers watched
+     * at first, or the failure; once watching, the end is UNREACHABLE.
+     */
+    fun watchApps(onChanged: (name: String, reason: String) -> Unit, onWatching: (List<String>) -> Unit = {}): DaemonResult<Unit> {
+        val watching = request(mapOf("cmd" to "watch_apps")) { reply -> (reply["containers"] as? List<*>).orEmpty().filterIsInstance<String>() }
+        val names = (watching as? DaemonResult.Ok)?.value ?: return DaemonResult.Failed((watching as DaemonResult.Failed).error)
+        onWatching(names)
+        return try {
+            while (true) {
+                val line = transport.readLine() ?: break
+                val event = Json.parseOrNull(line) as? Map<*, *> ?: continue
+                val name = event["name"] as? String ?: continue
+                if (event["event"] == "apps_changed") onChanged(name, event["reason"] as? String ?: "files")
+            }
+            DaemonResult.Failed(ContainerError.UNREACHABLE)
+        } catch (e: IOException) {
+            DaemonResult.Failed(ContainerError.UNREACHABLE)
+        }
+    }
+
     /** Turns one device class of [name] on or off (README, "Devices"). */
     fun setDeviceClass(name: String, deviceClass: String, isOn: Boolean): DaemonResult<Container> =
         request(mapOf("cmd" to "container_devices", "name" to name, deviceClass to isOn)) { reply -> reply.containerOf() }
