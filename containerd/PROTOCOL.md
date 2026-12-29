@@ -259,9 +259,23 @@ follows within a moment. `vpn` is `follow` or `bypass` (see `network`). `screen_
 others) starts Orca with each container's session, from the next start or exec of the container on (PcWayland's `a11y`
 bridge service gives it its keys). `antigravity` (off by default, `null` when off) names the container that serves the
 Google Antigravity app (README, "Antigravity"): `null` or `""` turns it off, a valid container name turns it on for that
-container (stopping the previous container's Antigravity SSH server and starting the new one's on `127.0.0.1:2222` when
+container (stopping the previous container's Antigravity SSH server and starting the new one's loopback SSH server when
 running). Deleting that container clears `antigravity`; renaming it follows the new name. `kvm_available` is whether the
 host has `/dev/kvm`; `gamepad_nodes` how many controller nodes it has now. Errors: `bad_request`, `io`.
+
+### `antigravity`
+
+`{"id":34,"cmd":"antigravity","ssh_key":"ssh-ed25519 AAAA...","ssh_port":2222,"dns":["192.168.1.1"]}` ->
+`{"id":34,"ok":true,"name":"debian","state":"running"}`
+
+Starts the container selected by `features.antigravity` (if stopped) and ensures its loopback SSH bridge (`sshd` or
+`dropbear` on `127.0.0.1`, installing OpenSSH on demand when absent and the distribution has a package table in
+`basepkgs.c`) is running with the `droid` alias and `/mnt/shared` storage. `ssh_key` (optional) is a single-line OpenSSH
+public key (`ssh-`, `ecdsa-`, or `sk-`); `ssh_port` (optional, default `2222`, range `1024` to `65535`) is the loopback
+port. Both are saved in `/data/linux/<userId>/antigravity.json` (root's, `0600`) and written into the container's
+`/var/lib/pc-containerd/antigravity/{sshd_config,authorized_keys}`; changing `ssh_port` while the container is running
+restarts the Antigravity SSH server on the new port. `dns`, `vpn_net_id` and `vpn_dns` (optional) work as in `start`.
+Errors: `not_found` (no Antigravity container configured or missing), `bad_request`, `start_failed`, `io`.
 
 ### `export`
 

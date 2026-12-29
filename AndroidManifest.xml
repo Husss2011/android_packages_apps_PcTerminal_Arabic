@@ -7,7 +7,7 @@
     android:sharedUserId="android.uid.system">
 
     <queries>
-        <package android:name="com.android.virtualization.terminal" />
+        <package android:name="com.google.android.apps.antigravity" />
     </queries>
 
     <!-- Downloads the distributions from images.linuxcontainers.org. -->
@@ -27,6 +27,13 @@
     <permission
         android:name="org.lineageos.pcterminal.permission.RUN"
         android:protectionLevel="signature" />
+
+    <!-- Google Antigravity requests this AVF terminal permission at install time. Antigravity is signed by
+         Google rather than the platform key, so the manifest level stays normal while AntigravityProvider
+         and AntigravityActivity verify Google's signing certificate in code. -->
+    <permission
+        android:name="com.android.virtualization.terminal.permission.MANAGE_TERMINAL"
+        android:protectionLevel="normal" />
 
     <application
         android:label="@string/app_name"
@@ -80,11 +87,41 @@
             android:name=".DiskReturnService"
             android:exported="false" />
 
-        <!-- Internal bridge queried by the com.android.virtualization.terminal shim APK, backed by the
-             container chosen in Settings. -->
+        <!-- AVF terminal provider queried by Google Antigravity, backed by the container chosen in Settings. -->
         <provider
             android:name=".AntigravityProvider"
-            android:authorities="org.lineageos.pcterminal.antigravity.internal"
+            android:authorities="com.android.virtualization.terminal.provider"
             android:exported="true" />
+
+        <!-- Handles AVF directory sharing and android-terminal://start setup handoff for Google Antigravity. -->
+        <activity
+            android:name=".AntigravityActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="com.android.virtualization.terminal.action.SHARE_DIRECTORY" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.android.virtualization.terminal.action.SHARE_DIRECTORY" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.android.virtualization.terminal.action.SHARE_DIRECTORY" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data
+                    android:scheme="android-terminal"
+                    android:host="start" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

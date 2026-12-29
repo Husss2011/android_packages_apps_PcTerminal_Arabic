@@ -24,7 +24,6 @@ struct sys_env {
 	const char *tzdata;        /* Android's time zones (bionic's tzdata); NULL: none */
 	const char *system_fonts;  /* /system/fonts, bound read-only in every container; NULL: none */
 	const char *product_fonts; /* /product/fonts */
-	const char *app_data_root; /* /data/user: Android per-user app data (Antigravity vm_ssh_id_rsa.pub); NULL: none */
 };
 
 struct start_spec {

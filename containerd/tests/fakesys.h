@@ -11,7 +11,7 @@
 #include "sysops.h"
 
 static char fake_root[64];
-static char fake_paths[8][160];
+static char fake_paths[7][160];
 static struct sys_env fake_env;
 
 static struct {
@@ -23,7 +23,7 @@ static struct {
 	int fail_exec;
 	char last_chown_name[256];
 	unsigned last_chown_uid, last_chown_gid;
-	char exec_log[16][512]; /* every exec's argv, joined by spaces */
+	char exec_log[16][2048]; /* every exec's argv, joined by spaces */
 	unsigned last_gid;
 	int last_init_pid;
 	int media_attached, media_detached;
@@ -90,7 +90,7 @@ static inline int fake_exec_in(const struct sys_env *env, const struct exec_spec
 	char *line = fake.exec_log[fake.execs++ % 16];
 	line[0] = 0;
 	for (char *const *a = spec->argv; *a; a++)
-		snprintf(line + strlen(line), 512 - strlen(line), "%s%s", a == spec->argv ? "" : " ", *a);
+		snprintf(line + strlen(line), sizeof fake.exec_log[0] - strlen(line), "%s%s", a == spec->argv ? "" : " ", *a);
 	if (fake.fail_exec) {
 		snprintf(error, cap, "No such file or directory");
 		return -1;
@@ -171,17 +171,16 @@ static const struct sys_ops fake_ops = { fake_start_init, fake_exec_in, fake_sen
 
 static inline void fake_setup(void)
 {
-	static const char *const RELS[] = { "linux", "media", "wayland", "cgroup", "proc", "dev", "packages.list", "user" };
+	static const char *const RELS[] = { "linux", "media", "wayland", "cgroup", "proc", "dev", "packages.list" };
 	snprintf(fake_root, sizeof fake_root, "/tmp/pccfake-XXXXXX");
 	if (!mkdtemp(fake_root))
 		exit(1);
-	for (int i = 0; i < 8; i++)
+	for (int i = 0; i < 7; i++)
 		snprintf(fake_paths[i], sizeof fake_paths[i], "%s/%s", fake_root, RELS[i]);
 	fake_env = (struct sys_env){ fake_paths[0], fake_paths[1], fake_paths[2], fake_paths[3],
-				     fake_paths[4], fake_paths[5], fake_paths[6], 0, NULL, NULL, NULL, NULL, NULL, NULL, fake_paths[7] };
+				     fake_paths[4], fake_paths[5], fake_paths[6], 0, NULL, NULL, NULL, NULL, NULL, NULL };
 	for (int i = 0; i < 6; i++)
 		mkdir(fake_paths[i], 0755);
-	mkdir(fake_paths[7], 0755);
 	fake_write(fake_paths[6], "com.android.providers.media.module 10161 0 /data/user/0/x platform:privapp 1023,1015\n");
 	memset(&fake, 0, sizeof fake);
 }

@@ -10,6 +10,7 @@ struct base_profile {
 	const char *install;  /* the install command, no questions asked, ending where the package names go */
 	const char *core;     /* sound: all of it or the run fails */
 	const char *optional; /* Mesa, the media drivers and the portal: what the repositories do not have is skipped */
+	const char *ssh;      /* OpenSSH server package, installed only on demand for Antigravity */
 };
 
 #define STRINGIFY(x) #x
@@ -53,7 +54,8 @@ static const struct base_profile APT = {
 	"pipewire pipewire-pulse wireplumber",
 	"libpipewire-0.3-modules libspa-0.2-modules pipewire-alsa libpulse0 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 "
 	"libgl1 libegl1 libgles2 libgbm1 libwayland-egl1 mesa-vulkan-drivers mesa-va-drivers intel-media-va-driver i965-va-driver vainfo "
-	"xdg-desktop-portal openssh-server",
+	"xdg-desktop-portal",
+	"openssh-server",
 };
 
 static const struct base_profile DNF = {
@@ -63,7 +65,8 @@ static const struct base_profile DNF = {
 	"pipewire pipewire-pulseaudio wireplumber",
 	"pipewire-alsa pulseaudio-libs mesa-dri-drivers mesa-libEGL mesa-libgbm mesa-libGL libwayland-egl "
 	"mesa-vulkan-drivers mesa-va-drivers libva-intel-media-driver intel-media-driver libva-intel-driver libva-utils "
-	"xdg-desktop-portal openssh-server",
+	"xdg-desktop-portal",
+	"openssh-server",
 };
 
 /*
@@ -78,7 +81,8 @@ static const struct base_profile PACMAN = {
 	"pacman -Su --needed --noconfirm",
 	"pipewire pipewire-pulse wireplumber",
 	"pipewire-alsa libpulse mesa vulkan-intel vulkan-radeon vulkan-nouveau vulkan-swrast vulkan-virtio "
-	"intel-media-driver libva-intel-driver libva-utils xdg-desktop-portal openssh",
+	"intel-media-driver libva-intel-driver libva-utils xdg-desktop-portal",
+	"openssh",
 };
 
 static const struct base_profile APK = {
@@ -88,7 +92,8 @@ static const struct base_profile APK = {
 	"pipewire pipewire-pulse wireplumber",
 	"pipewire-alsa libpulse mesa-dri-gallium mesa-egl mesa-gbm mesa-gl wayland-libs-egl mesa-vulkan-intel "
 	"mesa-vulkan-ati mesa-vulkan-nouveau mesa-vulkan-swrast mesa-vulkan-virtio mesa-va-gallium intel-media-driver "
-	"libva-intel-driver libva-utils xdg-desktop-portal openssh-server",
+	"libva-intel-driver libva-utils xdg-desktop-portal",
+	"openssh-server",
 };
 
 static const struct base_profile ZYPPER = {
@@ -98,7 +103,8 @@ static const struct base_profile ZYPPER = {
 	"pipewire pipewire-pulseaudio wireplumber",
 	"pipewire-alsa libpulse0 Mesa-dri Mesa-libEGL1 Mesa-libGL1 libgbm1 libwayland-egl1 libvulkan_intel "
 	"libvulkan_radeon libvulkan_nouveau libvulkan_virtio libvulkan_lvp Mesa-gallium Mesa-libva intel-media-driver "
-	"intel-vaapi-driver libva-utils xdg-desktop-portal openssh-server",
+	"intel-vaapi-driver libva-utils xdg-desktop-portal",
+	"openssh-server",
 };
 
 /* Void is not checked against its repository: the sound packages are the ones its handbook names. */
@@ -108,7 +114,8 @@ static const struct base_profile XBPS = {
 	"xbps-install -y",
 	"pipewire wireplumber",
 	"libpulse alsa-pipewire mesa-dri libEGL libgbm libGL mesa-vulkan-intel mesa-vulkan-radeon mesa-vulkan-lvp "
-	"mesa-vaapi intel-media-driver libva-intel-driver libva-utils xdg-desktop-portal openssh",
+	"mesa-vaapi intel-media-driver libva-intel-driver libva-utils xdg-desktop-portal",
+	"openssh",
 };
 
 /* ---- the distributions ---------------------------------------------------------------------- */
@@ -190,5 +197,25 @@ int build_base_script(const struct base_profile *p, int is_waited, char *out, si
 			 ": > /" BASE_DONE "\n",
 			 LOCKS[!!is_waited], p->prepare, p->refresh, p->install, p->core, p->install, p->optional, p->optional,
 			 p->install);
+	return n < 0 || (size_t)n >= cap ? -1 : 0;
+}
+
+int build_ssh_install_script(const struct base_profile *p, char *out, size_t cap)
+{
+	if (!p || !p->ssh || !*p->ssh)
+		return -1;
+	int n = snprintf(out, cap,
+			 "mkdir -p /var/log /run\n"
+			 "(\n"
+			 "  fail() { exit $1; }\n"
+			 "  exec >/var/log/pc-antigravity-ssh.log 2>&1\n"
+			 "  set -x\n"
+			 "  export HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
+			 "  exec 9>/run/pc-base-packages.lock\n"
+			 "  command -v flock >/dev/null 2>&1 && flock 9\n"
+			 "  %s\n"
+			 "  %s && %s %s\n"
+			 ")\n",
+			 p->prepare, p->refresh, p->install, p->ssh);
 	return n < 0 || (size_t)n >= cap ? -1 : 0;
 }

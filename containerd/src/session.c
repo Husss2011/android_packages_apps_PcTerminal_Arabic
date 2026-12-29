@@ -285,7 +285,20 @@ static void build_antigravity_sshd(struct command *c, program_paths paths)
 static void build_antigravity_dropbear(struct command *c, program_paths paths)
 {
 	char script[SCRIPT_MAX];
-	if (build_antigravity_dropbear_script(paths[1], paths[2], script, sizeof script))
+	struct antigravity_auth auth;
+	unsigned user = c->t->id_base >= HOST_ID_START ? (c->t->id_base - HOST_ID_START) / AID_USER_OFFSET : 0;
+	read_antigravity_auth(c->t->env, user, &auth);
+	if (build_antigravity_dropbear_script(paths[1], paths[2], auth.ssh_port, script, sizeof script))
+		return;
+	add_arg(c, "%s", paths[0]);
+	add_arg(c, "-c");
+	add_arg(c, "%s", script);
+}
+
+static void build_antigravity_install_sshd(struct command *c, program_paths paths)
+{
+	char script[SCRIPT_MAX];
+	if (build_antigravity_install_sshd_script(c->t->distro, script, sizeof script))
 		return;
 	add_arg(c, "%s", paths[0]);
 	add_arg(c, "-c");
@@ -395,7 +408,7 @@ struct launcher {
 struct piece {
 	const char *name;
 	const char *runs_as[RUNS_AS_MAX]; /* argv[0] base names that show the piece runs */
-	struct launcher launchers[2];     /* the first whose programs are all there */
+	struct launcher launchers[3];     /* the first whose programs are all there */
 	int (*prepare)(const struct session_target *t);
 	int is_root;                      /* runs as the container's root, not its user */
 	int (*is_done)(const struct session_target *t); /* a one-time piece: nothing left to do */
@@ -428,7 +441,8 @@ static const struct piece PIECES[] = {
 	{ "antigravity-ssh",
 	  { "sshd", "dropbear" },
 	  { { { "sh", "sshd", "ssh-keygen" }, build_antigravity_sshd, 0 },
-	    { { "sh", "dropbear", "dropbearkey" }, build_antigravity_dropbear, 0 } },
+	    { { "sh", "dropbear", "dropbearkey" }, build_antigravity_dropbear, 0 },
+	    { { "sh" }, build_antigravity_install_sshd, 0 } },
 	  prepare_antigravity_container, 1, is_antigravity_off },
 };
 
@@ -510,6 +524,8 @@ static int start_piece(const struct session_target *t, const struct piece *p)
 			return 0;
 		}
 		p->launchers[i].build(&c, paths);
+		if (!c.count)
+			continue;
 		return run_command(t, p, &c);
 	}
 	return 0;
@@ -521,8 +537,8 @@ int start_session(const struct session_target *t)
 	int started = 0;
 	/* Requests are served by one process per connection: two execs at once must not both start a piece. */
 	flock(t->root_fd, LOCK_EX);
-	/* Keep Antigravity's authorized_keys fresh even when sshd is already running (the app may have just
-	 * generated vm_ssh_id_rsa.pub on first launch). */
+	/* Keep Antigravity's authorized_keys and sshd_config fresh even when sshd is already running (the app
+	 * may have just updated them via the antigravity command). */
 	if (!is_antigravity_off(t))
 		prepare_antigravity_container(t);
 	if (list_group_programs(t->cgroup_dir, t->env->proc, programs, sizeof programs) >= 0)

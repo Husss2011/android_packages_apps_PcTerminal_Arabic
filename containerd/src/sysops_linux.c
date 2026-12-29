@@ -1142,7 +1142,7 @@ const struct sys_env *linux_sys_env(void)
 {
 	static const struct sys_env env = { "/data/linux", "/data/media", "/data/misc/pc-wayland", "/sys/fs/cgroup",
 					    "/proc", "/dev", "/data/system/packages.list", 0, "/system_ext/pc-x11", "/mnt/media_rw", "/sys",
-					    "/apex/com.android.tzdata/etc/tz/tzdata", "/system/fonts", "/product/fonts", "/data/user" };
+					    "/apex/com.android.tzdata/etc/tz/tzdata", "/system/fonts", "/product/fonts" };
 	return &env;
 }
 

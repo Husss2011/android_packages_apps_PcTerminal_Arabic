@@ -3,10 +3,12 @@ package org.lineageos.pcterminal
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
-import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.database.Cursor
 import android.net.Uri
+import android.os.Binder
 import android.os.Bundle
+import android.os.Process
 import org.lineageos.pcterminal.core.Antigravity
 import org.lineageos.pcterminal.core.AntigravityBridge
 import org.lineageos.pcterminal.core.DaemonResult
@@ -14,20 +16,24 @@ import org.lineageos.pcterminal.core.VmStatus
 import org.lineageos.pcterminal.core.valueOrNull
 
 /**
- * Internal bridge provider (`org.lineageos.pcterminal.antigravity.internal`) queried by the
- * `com.android.virtualization.terminal` shim APK so Google Antigravity can manage and wake the
- * container chosen in Settings.
+ * AVF terminal provider (`com.android.virtualization.terminal.provider`) exposed to Google Antigravity,
+ * backed by the container chosen in Settings.
  */
 class AntigravityProvider : ContentProvider() {
     override fun onCreate(): Boolean = true
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
-        requireAuthorized()
+        val app = requireAuthorized()
         return when (method) {
             Antigravity.METHOD_GET_VM_STATUS -> queryStatus().toBundle()
             // pc-containerd containers share the host network namespace, so container ports are already reachable on loopback.
-            Antigravity.METHOD_SET_AUTO_PORT_FORWARD -> Bundle().apply { putBoolean(Antigravity.KEY_RESULT, true) }
-            Antigravity.METHOD_PREPARE_DIRECTORY_SHARE -> Bundle().apply { putBoolean(Antigravity.KEY_RESULT, prepareShare()) }
+            Antigravity.METHOD_SET_AUTO_PORT_FORWARD -> resultBundle(true)
+            Antigravity.METHOD_START_VM -> handleStartVm(app, extras)
+            Antigravity.METHOD_PREPARE_DIRECTORY_SHARE -> {
+                val ready = prepareShare(app)
+                if (ready) notifyChange(app)
+                resultBundle(ready)
+            }
             else -> Bundle()
         }
     }
@@ -63,43 +69,82 @@ class AntigravityProvider : ContentProvider() {
         return 0
     }
 
-    private fun requireAuthorized() {
+    private fun requireAuthorized(): Context {
+        val app = context ?: throw SecurityException("Provider context unavailable")
+        val uid = Binder.getCallingUid()
         val caller = callingPackage
-        val isSystem = caller != null && (context?.packageManager?.let { pm ->
-            runCatching { (pm.getApplicationInfo(caller, 0).flags and ApplicationInfo.FLAG_SYSTEM) != 0 }.getOrDefault(false)
-        } ?: false)
-        if (!Antigravity.isAuthorizedInternalCaller(caller, isSystem)) {
-            throw SecurityException("Caller $caller is not authorized to access ${Antigravity.INTERNAL_PROVIDER_AUTHORITY}")
+        if (!isAuthorizedCaller(app, uid, caller)) {
+            throw SecurityException("Caller $caller (uid=$uid) is not authorized to access ${Antigravity.PROVIDER_AUTHORITY}")
         }
+        return app
     }
 
-    private fun queryStatus(): VmStatus {
-        val app = context?.applicationContext ?: return VmStatus.ABSENT
-        val dns = findDnsServers(app)
-        val vpn = findVpnNetwork(app)
-        return DaemonConnection.withClient { client ->
-            DaemonResult.Ok(AntigravityBridge.queryVmStatus(client, dns, vpn, autoStart = true))
+    private fun handleStartVm(app: Context, extras: Bundle?): Bundle {
+        val sshKey = if (extras?.containsKey(Antigravity.KEY_SSH_KEY) == true) {
+            val raw = extras.getString(Antigravity.KEY_SSH_KEY) ?: return resultBundle(false)
+            Antigravity.validateSshPublicKey(raw) ?: return resultBundle(false)
+        } else {
+            null
+        }
+        val sshPort = if (extras?.containsKey(Antigravity.KEY_SSH_PORT) == true) {
+            val port = extras.getInt(Antigravity.KEY_SSH_PORT)
+            if (!Antigravity.isValidSshPort(port)) return resultBundle(false)
+            port
+        } else {
+            null
+        }
+        val ready = startVm(app, sshKey, sshPort)
+        if (ready) notifyChange(app)
+        return resultBundle(ready)
+    }
+
+    private fun queryStatus(): VmStatus =
+        DaemonConnection.withClient { client ->
+            DaemonResult.Ok(AntigravityBridge.queryVmStatus(client))
         }.valueOrNull() ?: VmStatus.ABSENT
+
+    private fun startVm(app: Context, sshKey: String?, sshPort: Int?): Boolean {
+        val dns = findDnsServers(app.applicationContext)
+        val vpn = findVpnNetwork(app.applicationContext)
+        return DaemonConnection.withClient { client ->
+            DaemonResult.Ok(AntigravityBridge.startVm(client, dns, vpn, sshKey, sshPort))
+        }.valueOrNull() == true
     }
 
-    private fun prepareShare(): Boolean {
-        val app = context?.applicationContext ?: return false
-        val dns = findDnsServers(app)
-        val vpn = findVpnNetwork(app)
+    private fun prepareShare(app: Context): Boolean {
+        val dns = findDnsServers(app.applicationContext)
+        val vpn = findVpnNetwork(app.applicationContext)
         return DaemonConnection.withClient { client ->
             DaemonResult.Ok(AntigravityBridge.prepareDirectoryShare(client, dns, vpn))
         }.valueOrNull() == true
     }
 
     companion object {
-        private val PUBLIC_URI: Uri = Uri.parse("content://${Antigravity.PROVIDER_AUTHORITY}")
+        val VM_STATUS_URI: Uri = Uri.parse(Antigravity.URI_VM_STATUS)
 
         fun notifyChange(context: Context) {
-            runCatching {
-                context.contentResolver.call(PUBLIC_URI, Antigravity.METHOD_NOTIFY_CHANGE, null, null)
-            }
+            context.contentResolver.notifyChange(VM_STATUS_URI, null)
+        }
+
+        fun isAuthorizedCaller(context: Context, callingUid: Int, callingPackage: String?): Boolean {
+            if (callingUid == Process.myUid()) return true
+            if (callingPackage == null) return false
+            val pm = context.packageManager
+            val uidMatches = runCatching { pm.getPackageUid(callingPackage, 0) == callingUid }.getOrDefault(false)
+            val hasCert = runCatching {
+                pm.hasSigningCertificate(
+                    callingPackage,
+                    Antigravity.GOOGLE_ANTIGRAVITY_CERT_SHA256_BYTES,
+                    PackageManager.CERT_INPUT_SHA256,
+                )
+            }.getOrDefault(false)
+            return uidMatches && Antigravity.isAuthorizedCaller(callingPackage, hasCert)
         }
     }
+}
+
+private fun resultBundle(result: Boolean): Bundle = Bundle().apply {
+    putBoolean(Antigravity.KEY_RESULT, result)
 }
 
 private fun VmStatus.toBundle(): Bundle = Bundle().apply {

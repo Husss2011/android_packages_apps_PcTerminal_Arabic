@@ -115,7 +115,7 @@
     <string name="setting_shift_arrows">Shift+Влево и Shift+Вправо переключают вкладки</string>
     <string name="setting_shift_arrows_hint">Когда включено, программы в терминале больше не получают эти клавиши.</string>
     <string name="setting_antigravity_title">Google Antigravity</string>
-    <string name="setting_antigravity_hint">Выберите контейнер для приложения Google Antigravity. Нужен openssh-server или dropbear; файлы Android доступны в /mnt/shared, а SSH слушает 127.0.0.1:2222.</string>
+    <string name="setting_antigravity_hint">Выберите контейнер, который использует Google Antigravity.</string>
     <string name="setting_antigravity_off">Выкл</string>
     <string name="setting_antigravity_no_containers">Установите дистрибутив, чтобы использовать его с Antigravity.</string>
 </resources>

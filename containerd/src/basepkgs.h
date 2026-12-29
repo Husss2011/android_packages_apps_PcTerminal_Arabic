@@ -31,3 +31,7 @@ const struct base_profile *find_base_profile(const char *distro);
  * (drivers of GPUs the packages may not name the same everywhere) never fail it. Its log is BASE_LOG; a failure writes
  * its BASE_FAIL_* code to BASE_FAILED. */
 int build_base_script(const struct base_profile *p, int is_waited, char *out, size_t cap);
+
+/* Shell step that installs the distribution's OpenSSH server package under /run/pc-base-packages.lock (flock 9),
+ * logging to /var/log/pc-antigravity-ssh.log; -1 when p has no SSH package or the script does not fit. */
+int build_ssh_install_script(const struct base_profile *p, char *out, size_t cap);

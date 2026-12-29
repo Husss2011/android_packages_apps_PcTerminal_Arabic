@@ -1929,6 +1929,72 @@ static const char *handle_features(struct request *q)
 	return NULL;
 }
 
+static const char *handle_antigravity(struct request *q)
+{
+	struct pc_features f;
+	struct container c;
+	struct antigravity_auth prev, next;
+	char dir[PATH_MAX], text[512];
+	const char *resolv = NULL, *error = NULL;
+	int auth_changed = 0, port_changed = 0;
+
+	read_user_features(q->s->env, q->user, &f);
+	if (!*f.antigravity || find_container(&q->st, q->user, f.antigravity, &c))
+		return "not_found";
+
+	read_antigravity_auth(q->s->env, q->user, &prev);
+	next = prev;
+
+	const struct json *key_m = json_find(q->j, "ssh_key");
+	if (key_m) {
+		if (key_m->type != JSON_STRING || validate_antigravity_pubkey(key_m->str, next.ssh_key, sizeof next.ssh_key))
+			return fail(q, "bad_request", "ssh_key is not a valid OpenSSH public key");
+		auth_changed = 1;
+	}
+	if (json_find(q->j, "ssh_port")) {
+		long long port = 0;
+		if (json_int(q->j, "ssh_port", &port) || !is_valid_antigravity_port(port))
+			return fail(q, "bad_request", "ssh_port must be from 1024 to 65535");
+		if ((int)port != prev.ssh_port)
+			port_changed = 1;
+		next.ssh_port = (int)port;
+		auth_changed = 1;
+	}
+
+	error = build_resolv(q, text, sizeof text, &resolv);
+	if (error)
+		return error;
+
+	if (auth_changed) {
+		snprintf(dir, sizeof dir, "%s/%u", q->s->env->data_root, q->user);
+		if (make_dirs(dir, 0711) || save_antigravity_auth(q->s->env, q->user, &next))
+			return "io";
+	}
+
+	int is_new = find_running_init(q, c.name) < 0;
+	if (is_new) {
+		error = start_container(q, &c, resolv);
+		if (error)
+			return error;
+	} else {
+		refresh_resolv(q, &c, resolv);
+		if (port_changed && !q->s->env->is_rootless) {
+			struct session_target t;
+			if (build_session_target(q, &c, &t))
+				stop_antigravity_ssh(&t);
+			if (t.root_fd >= 0)
+				close(t.root_fd);
+		}
+	}
+	start_user_session(q, &c, is_new);
+	struct jw w;
+	begin_reply(q, &w);
+	jw_key_string(&w, "name", c.name);
+	jw_key_string(&w, "state", "running");
+	send_reply(q, &w, -1);
+	return NULL;
+}
+
 /* ---- dispatch --------------------------------------------------------------------------- */
 
 static const struct {
@@ -1938,7 +2004,8 @@ static const struct {
 	{ "version", handle_version }, { "list", handle_list },	    { "create", handle_create }, { "start", handle_start },
 	{ "provision", handle_provision }, { "stop", handle_stop },       { "delete", handle_delete }, { "rename", handle_rename }, { "exec", handle_exec },
 	{ "resize", handle_resize },   { "apps", handle_apps },	    { "icon", handle_icon },	 { "stats", handle_stats },
-	{ "android_shell", handle_android_shell }, { "settings", handle_settings }, { "features", handle_features }, { "network", handle_network },
+	{ "android_shell", handle_android_shell }, { "settings", handle_settings }, { "features", handle_features },
+	{ "antigravity", handle_antigravity }, { "network", handle_network },
 	{ "export", handle_export }, { "import", handle_import }, { "kill", handle_kill }, { "base_logs", handle_base_logs },
 	{ "usb_list", handle_usb_list },	   { "usb_share", handle_usb_share },	  { "usb_unshare", handle_usb_unshare },
 	{ "disk_list", handle_disk_list },     { "disk_share", handle_disk_share },	  { "disk_unshare", handle_disk_unshare },

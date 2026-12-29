@@ -43,6 +43,22 @@ class ContainerClient<F>(private val transport: Transport<F>) {
     fun start(name: String, dns: List<String>, vpn: VpnNetwork? = null): DaemonResult<Unit> =
         request(mapOf("cmd" to "start", "name" to name) + dnsMembers(dns, vpn)) { }
 
+    /** Starts the container configured for Google Antigravity, optionally updating its SSH public key and port. */
+    fun startAntigravity(
+        dns: List<String>,
+        vpn: VpnNetwork? = null,
+        sshKey: String? = null,
+        sshPort: Int? = null,
+    ): DaemonResult<String> {
+        val extra = listOfNotNull(
+            sshKey?.let { "ssh_key" to it },
+            sshPort?.let { "ssh_port" to it },
+        ).toMap()
+        return request(mapOf("cmd" to "antigravity") + extra + dnsMembers(dns, vpn)) { reply ->
+            reply["name"] as? String ?: ""
+        }
+    }
+
     /** The network changed: the running containers get its name servers and the VPN policy follows [vpn]. */
     fun network(dns: List<String>, vpn: VpnNetwork): DaemonResult<Unit> =
         request(mapOf("cmd" to "network") + dnsMembers(dns, vpn)) { }

@@ -115,7 +115,7 @@
     <string name="setting_shift_arrows">Shift+左方向键和 Shift+右方向键切换标签页</string>
     <string name="setting_shift_arrows_hint">开启后，终端中的程序将不再收到这些按键。</string>
     <string name="setting_antigravity_title">Google Antigravity</string>
-    <string name="setting_antigravity_hint">为 Google Antigravity 应用选择一个容器。需要安装 openssh-server 或 dropbear，Android 文件共享在 /mnt/shared，本地 SSH 监听 127.0.0.1:2222。</string>
+    <string name="setting_antigravity_hint">选择 Google Antigravity 使用的容器。</string>
     <string name="setting_antigravity_off">关闭</string>
     <string name="setting_antigravity_no_containers">请先安装一个发行版以配合 Antigravity 使用。</string>
 </resources>
