@@ -284,7 +284,8 @@ pasta does), the same way as `kvm`. Errors: `bad_request`, `io`.
 The person's choices for one container, kept in its `config.json`; both members are optional (without them the reply
 only reads them). `microphone` is `allow` (the default), `ask` or `deny`: whether PcWayland gives the container's
 `android-mic` source Android's microphone (README, "Microphone"). `systemd` makes systemd the container's init from
-its next start (README, "systemd"). `list` and every reply with a container carry both. Errors: `not_found`,
+its next start (README, "systemd"); the session then also starts the user's manager (`systemd --user`), and its bus
+is the session bus when the distro has the user's `dbus.socket`. `list` and every reply with a container carry both. Errors: `not_found`,
 `bad_request`, `io`.
 
 ### `launch_status`

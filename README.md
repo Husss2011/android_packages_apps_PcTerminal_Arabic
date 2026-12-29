@@ -816,6 +816,36 @@ daemon finds systemd in `init.scope` (it looks in the groups below the container
 left out when the distro has `dbus.socket`, as systemd starts the distro's own bus. The containers still share
 Android's network, so units that configure the network (networkd, resolved's stub on port 53) fail harmlessly.
 
+**The user's manager.** With systemd as init, the session also gets `systemd --user` for the container's user (uid
+1000), when the distro has `user@.service`: apps that ask for `org.freedesktop.systemd1` on the session bus (Tauri apps
+such as Patina panic without it), user units and `systemctl --user` need it, and with no logind nothing would start it.
+The `user-manager` piece (as root, `session.c`, `USER_MANAGER_SCRIPT`; it ends at once while `user@1000.service` runs):
+
+- gives `user-runtime-dir@1000.service` a drop-in whose start and stop do nothing (`/bin/true`): it would mount a new
+  tmpfs on `/run/user/1000` and hide the sockets the session's pieces have there, and the init already made that
+  folder, the user's, 0700;
+- gives `user@1000.service` a drop-in with `XDG_RUNTIME_DIR=/run/user/1000` and
+  `DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus`, which `pam_systemd` sets only for a logind session;
+- masks (a link to `/dev/null` in `/etc/systemd/user`) the user units of what the session's pieces run themselves:
+  `pipewire`, `pipewire-pulse` and `wireplumber` (the sound piece writes the Android sink), `pulseaudio`, and
+  `gnome-keyring-daemon` (the keyring piece unlocks it with the container's password), sockets and services;
+- waits until systemd answers (`systemctl is-system-running` says anything but offline, at most 90 s), runs
+  `systemctl daemon-reload` when it wrote a drop-in, and `systemctl start user@1000.service`.
+
+When the distro has the user's `dbus.socket` (Fedora and Arch with D-Bus; Debian and Ubuntu with
+`dbus-user-session`, which is not in their images: install it in the container), the session bus is the one the user's
+manager serves at `unix:path=/run/user/1000/bus`, and systemd registers `org.freedesktop.systemd1` on it. The `bus`
+piece then waits up to 30 s for that socket and steps aside when it appears; only when it does not (the manager did
+not start) it runs our `dbus-daemon` as before. The session's pieces (notifications, portal, tray, media players,
+keyring, sound devices, cameras) already wait for the bus, so they connect to systemd's. Without `dbus-user-session`
+on Debian or Ubuntu, `systemd --user` runs but never joins our bus, so `org.freedesktop.systemd1` is still missing
+there. The `user-environment` piece (as the user) then waits for the manager (at most 90 s) and hands it the
+session's environment with `systemctl --user import-environment` (`DISPLAY`, `WAYLAND_DISPLAY`, `XDG_SESSION_TYPE`,
+`XDG_CURRENT_DESKTOP`, `XDG_DATA_DIRS`, `XDG_DESKTOP_PORTAL_DIR`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, the Qt
+variables, `XCURSOR_SIZE`, `PULSE_SERVER`, `BROWSER`, `PC_STORAGE`, `FLATPAK_USER_DIR`, `LANG`, `PATH`), so user units
+reach the compositor, X11 and the sound server. Without the systemd option nothing changes: our `dbus-daemon` serves
+the session bus and there is no `systemd --user`.
+
 ### Backup and restore
 
 Manage containers has **Back up** on each stopped container and **Restore a backup** under the list. Back up opens

@@ -86,8 +86,29 @@ static void add_arg(struct command *c, const char *format, ...)
 
 typedef char program_paths[NEEDS_MAX][PROGRAM_PATH_MAX];
 
+static int is_user_bus_from_systemd(const struct session_target *t);
+
+/* How long the bus piece waits for systemd --user's own session bus before it serves one itself. */
+#define USER_BUS_WAIT_SECONDS 30
+
+/* A container whose systemd starts the user's manager gets the session bus from it (dbus.socket of the user, README
+ * "systemd"): the bus piece then waits for that socket and steps aside when it comes, and starts our dbus-daemon only
+ * when it did not come in time (the manager did not start). The command follows as "$0" "$@". */
+static void add_user_bus_wait(struct command *c)
+{
+	if (!is_user_bus_from_systemd(c->t))
+		return;
+	add_arg(c, "/bin/sh");
+	add_arg(c, "-c");
+	add_arg(c,
+		"i=0; while [ $i -lt %d ]; do [ -S /run/user/%u/bus ] && exit 0; sleep 1; i=$((i + 1)); done\n"
+		"exec \"$0\" \"$@\"\n",
+		USER_BUS_WAIT_SECONDS, CONTAINER_USER_ID);
+}
+
 static void build_dbus_daemon(struct command *c, program_paths paths)
 {
+	add_user_bus_wait(c);
 	add_arg(c, "%s", paths[0]);
 	add_arg(c, "--session");
 	add_arg(c, "--address=unix:path=/run/user/%u/bus", CONTAINER_USER_ID);
@@ -98,6 +119,7 @@ static void build_dbus_daemon(struct command *c, program_paths paths)
  * --session would also ask for the distro's file and dbus-daemon refuses both. */
 static void build_bundle_dbus_daemon(struct command *c, program_paths paths)
 {
+	add_user_bus_wait(c);
 	add_arg(c, "%s", paths[0]);
 	add_arg(c, "--config-file=%s/share/dbus-1/session.conf", BUNDLE_ROOT);
 	add_arg(c, "--address=unix:path=/run/user/%u/bus", CONTAINER_USER_ID);
@@ -317,6 +339,72 @@ static int give_dir_to_container(void *ctx, int dirfd, const char *name)
 static int is_bus_from_systemd(const struct session_target *t)
 {
 	return t->is_systemd && (has_file(t, "usr/lib/systemd/system/dbus.socket") || has_file(t, "lib/systemd/system/dbus.socket"));
+}
+
+/* ---- systemd's user manager (README, "systemd") ----------------------------------------------------- */
+
+/* A container whose init is systemd and that has systemd's user@.service gets the user's manager (systemd --user):
+ * apps that ask for org.freedesktop.systemd1 on the session bus (Tauri apps such as Patina), user units and
+ * systemctl --user need it. Without logind nothing starts it, so the daemon does. */
+static int is_user_manager_wanted(const struct session_target *t)
+{
+	return t->is_systemd && (has_file(t, "usr/lib/systemd/system/user@.service") || has_file(t, "lib/systemd/system/user@.service"));
+}
+
+static int is_user_manager_off(const struct session_target *t) { return !is_user_manager_wanted(t); }
+
+/* The user's manager also brings the session bus when the distro has the user's dbus.socket (Debian and Ubuntu:
+ * dbus-user-session; Fedora and Arch: with D-Bus). */
+static int is_user_bus_from_systemd(const struct session_target *t)
+{
+	return is_user_manager_wanted(t) &&
+	       (has_file(t, "usr/lib/systemd/user/dbus.socket") || has_file(t, "lib/systemd/user/dbus.socket"));
+}
+
+/* As the container's root, at every start and exec (it ends at once while user@<uid> runs):
+ * - user-runtime-dir@<uid> would mount a new tmpfs on /run/user/<uid>, hiding the sockets the session's pieces have
+ *   there; the folder exists already (the init makes it), so its start and stop do nothing;
+ * - user@<uid> gets XDG_RUNTIME_DIR and the bus address, which pam_systemd gives only with a logind session;
+ * - the user units of what the session's pieces run themselves are masked: PipeWire (our sound piece writes its
+ *   Android sink), PulseAudio, and gnome-keyring (our keyring piece unlocks it with the container's password);
+ * - once systemd answers (at most 90 s), the manager starts. */
+static const char USER_MANAGER_SCRIPT[] =
+	"u=%u\n"
+	"systemctl is-active -q user@$u.service 2>/dev/null && exit 0\n"
+	"r=0\n"
+	"d=/etc/systemd/system/user-runtime-dir@$u.service.d\n"
+	"[ -f $d/pc-containerd.conf ] || { mkdir -p $d && printf '[Service]\\nExecStart=\\nExecStart=/bin/true\\nExecStop=\\nExecStop=/bin/true\\n' >$d/pc-containerd.conf; r=1; }\n"
+	"d=/etc/systemd/system/user@$u.service.d\n"
+	"[ -f $d/pc-containerd.conf ] || { mkdir -p $d && printf \"[Service]\\nEnvironment=XDG_RUNTIME_DIR=/run/user/$u DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$u/bus\\n\" >$d/pc-containerd.conf; r=1; }\n"
+	"mkdir -p /etc/systemd/user\n"
+	"for n in pipewire.socket pipewire.service pipewire-pulse.socket pipewire-pulse.service wireplumber.service \\\n"
+	"\tpulseaudio.socket pulseaudio.service gnome-keyring-daemon.socket gnome-keyring-daemon.service; do\n"
+	"\t[ -e /etc/systemd/user/$n ] || [ -L /etc/systemd/user/$n ] || ln -s /dev/null /etc/systemd/user/$n\n"
+	"done\n"
+	"i=0\n"
+	"while [ $i -lt 90 ]; do\n"
+	"\tcase \"$(systemctl is-system-running 2>/dev/null)\" in ''|offline|unknown) sleep 1; i=$((i + 1)) ;; *) break ;; esac\n"
+	"done\n"
+	"[ $r = 0 ] || systemctl daemon-reload\n"
+	"exec systemctl start user@$u.service\n";
+
+static void build_user_manager(struct command *c, program_paths paths)
+{
+	add_arg(c, "%s", paths[0]);
+	add_arg(c, "-c");
+	add_arg(c, USER_MANAGER_SCRIPT, CONTAINER_USER_ID);
+}
+
+/* As the container's user: once its manager answers (at most 90 s), the session's environment goes to it, so user
+ * units (and what D-Bus starts through them) reach the compositor, X11, the sound server and Android's links. */
+static void build_user_environment(struct command *c, program_paths paths)
+{
+	add_arg(c, "%s", paths[0]);
+	add_arg(c, "-c");
+	add_arg(c, "i=0; until systemctl --user show-environment >/dev/null 2>&1 || [ $i -ge 90 ]; do sleep 1; i=$((i + 1)); done\n"
+		   "exec systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XDG_SESSION_TYPE XDG_CURRENT_DESKTOP XDG_DATA_DIRS "
+		   "XDG_DESKTOP_PORTAL_DIR XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS QT_QPA_PLATFORM QT_QPA_PLATFORMTHEME XCURSOR_SIZE "
+		   "PULSE_SERVER BROWSER PC_STORAGE FLATPAK_USER_DIR LANG PATH\n");
 }
 
 /* ---- the keyring (README, "Keyring") ------------------------------------------------------------- */
@@ -580,12 +668,14 @@ static const struct piece PIECES[] = {
 	{ "pacman-keyring", { "pacman-key" }, { { { "sh", "pacman-key" }, build_pacman_keyring, 0 } }, NULL, 1, has_pacman_keyring },
 	{ "base-packages", { "pc-base-packages" }, { { { "sh" }, build_base_packages, 0 } }, NULL, 1, has_base_packages },
 	{ "system-bus", { "pc-system-bus" }, { { { "pc-system-bus" }, build_system_bus, 1 } }, NULL, 1, is_bus_from_systemd },
+	{ "user-manager", { "pc-user-manager" }, { { { "sh", "systemctl" }, build_user_manager, 0 } }, NULL, 1, is_user_manager_off },
 	{ "flatpak-repo", { "flatpak" }, { { { "flatpak" }, build_flatpak_repo, 0 } }, NULL, 1, has_flatpak_repo },
 	{ "flatpak-user-remote", { "flatpak" }, { { { "flatpak" }, build_flatpak_user_remote, 0 } }, NULL, 0, has_flatpak_user_remote },
 	{ "bus",
 	  { "dbus-daemon" },
 	  { { { "dbus-daemon" }, build_dbus_daemon, 0 }, { { "dbus-daemon" }, build_bundle_dbus_daemon, 1 } },
 	  NULL, 0, NULL },
+	{ "user-environment", { "pc-user-environment" }, { { { "sh", "systemctl" }, build_user_environment, 0 } }, NULL, 0, is_user_manager_off },
 	{ "keyring", { "gnome-keyring-daemon" }, { { { "gnome-keyring-daemon" }, build_keyring, 0 } }, write_keyring_secret, 0, NULL },
 	{ "cups", { "cupsd" }, { { { "cupsd" }, build_cupsd, 0 } }, write_cups_files, 1, NULL },
 	{ "cups-queue", { "lpadmin" }, { { { "lpstat", "lpadmin" }, build_cups_queue, 0 } }, NULL, 1, has_cups_queue },
