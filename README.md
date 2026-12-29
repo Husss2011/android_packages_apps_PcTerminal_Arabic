@@ -672,7 +672,8 @@ backend in the bundle, cupsd still runs for the person's own network printers.
 
 ### Microphone
 
-`container_options` keeps, per container, `microphone`: `ask` (the default), `allow` or `deny`, in `config.json`,
+`container_options` keeps, per container, `microphone`: `allow` (the default: Linux gets the microphone as Android's
+apps do), `ask` or `deny`, in `config.json`,
 and `list` shows it. The Terminal's manage page sets it; PcWayland's `MicIn` reads it from `list` before it opens
 Android's microphone for that container's `android-mic` source: `ask` shows its question the first time and saves the
 answer with `container_options`, `deny` gives silence.

@@ -272,7 +272,7 @@ it its keys). `kvm_available` is whether the host has
 `{"id":40,"cmd":"container_options","name":"debian","microphone":"allow","systemd":true}` -> `{"id":40,"ok":true,"container":{...}}`
 
 The person's choices for one container, kept in its `config.json`; both members are optional (without them the reply
-only reads them). `microphone` is `ask` (the default), `allow` or `deny`: whether PcWayland gives the container's
+only reads them). `microphone` is `allow` (the default), `ask` or `deny`: whether PcWayland gives the container's
 `android-mic` source Android's microphone (README, "Microphone"). `systemd` makes systemd the container's init from
 its next start (README, "systemd"). `list` and every reply with a container carry both. Errors: `not_found`,
 `bad_request`, `io`.

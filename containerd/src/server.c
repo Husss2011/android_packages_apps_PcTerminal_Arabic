@@ -176,7 +176,7 @@ static void write_container(struct jw *w, const struct container *c, int running
 	jw_key_string(w, "release", c->release);
 	jw_key_int(w, "created", c->created);
 	jw_key_bool(w, "own_home", c->own_home);
-	jw_key_string(w, "microphone", c->microphone);
+	jw_key_string(w, "microphone", *c->microphone ? c->microphone : MICROPHONE_DEFAULT);
 	jw_key_bool(w, "systemd", c->use_systemd);
 	jw_key_string(w, "user", c->user);
 	jw_key_string(w, "state", running ? "running" : "stopped");

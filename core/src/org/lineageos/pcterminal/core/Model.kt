@@ -19,19 +19,19 @@ data class Container(
     /** /home/<user> is the container's own folder; Android's files are in /mnt/android (README, "Own home"). */
     val isOwnHome: Boolean = false,
     /** Whether its apps get the microphone (README, "Microphone"). */
-    val microphone: MicrophoneChoice = MicrophoneChoice.ASK,
+    val microphone: MicrophoneChoice = MicrophoneChoice.ALLOW,
     /** systemd is its init, from the next start (README, "systemd"). */
     val isSystemd: Boolean = false,
 )
 
-/** The container_options values of the microphone: the compositor asks the first time, or always allows, or never. */
+/** The container_options values of the microphone: always allowed (the default), asked the first time, or never. */
 enum class MicrophoneChoice(val code: String) {
     ASK("ask"),
     ALLOW("allow"),
     DENY("deny");
 
     companion object {
-        fun fromCode(code: Any?): MicrophoneChoice = values().firstOrNull { it.code == code } ?: ASK
+        fun fromCode(code: Any?): MicrophoneChoice = values().firstOrNull { it.code == code } ?: ALLOW
     }
 }
 
