@@ -18,7 +18,7 @@ enum device_class {
 	DEVICE_UINPUT, /* /dev/uinput: virtual input devices */
 	DEVICE_TUN,    /* /dev/net/tun (Android's /dev/tun) */
 	DEVICE_CAMERA, /* /dev/videoN, /dev/mediaN, /dev/v4l-subdevN */
-	DEVICE_ALSA,   /* /dev/snd/*: raw sound cards, off by default */
+	DEVICE_ALSA,   /* every /dev/snd node: raw sound cards, off by default */
 	DEVICE_CLASS_COUNT
 };
 
