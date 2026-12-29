@@ -23,6 +23,8 @@ the same protocol (`list`, `exec`, `apps`, `icon`).
   name the container and install. The app downloads `rootfs.tar.xz`, checks it against the release's
   `SHA256SUMS`, and pc-containerd extracts it. Then the container gets sound and graphics (below, "Sound and
   graphics": one more step, "Installing sound and graphics"). The shell opens when it is done.
+- **Linux App Store**: a second launcher entry to find, install, update and remove Flathub's apps in a container,
+  with optional update notifications (below, "App store").
 - **Manage containers**: open a terminal (as the person's account or as root), start, stop, rename (stopped
   only), install sound and graphics and delete. While the page is open it shows each running container's memory, CPU, processes and disk.
 - **Android shell** (the PC's administrators only): a shell on Android itself, as `adb shell` gives it: the
@@ -688,6 +690,53 @@ tab. The compositor starts `RunActivity`, an alias of `MainActivity` guarded by 
 `org.lineageos.pcterminal.permission.RUN`, with `ACTION_RUN` and the container, the argv and the folder
 (`MainActivity.runRequested`); the same extras through `MainActivity` itself are ignored, since it is exported for
 the launcher. The tab runs the command with a pty (`exec` with `argv` and `cwd`) and closes when it ends.
+
+### App store
+
+**Linux App Store** ("Loja de apps Linux") is a second launcher entry of the same APK (`store/StoreActivity`, its own
+task and icon): Flathub's apps, installed with flatpak in one of the person's containers. It does nothing until it
+is opened, and its update notifications are off until the person turns them on.
+
+- **Catalog**: Flathub's web API (`https://flathub.org/api/v2`, no key; `core/.../flatpak/Flathub.kt` builds the
+  URLs and parses the replies, `store/FlathubClient` does the HTTP): the lists `collection/popular`, `trending`,
+  `recently-added`, `recently-updated` and `collection/category/<category>` (30 per page, `page`, `per_page`,
+  `locale` as `pt_BR`), `POST search` (`{"query","hits_per_page","page"}`), `appstream/<id>` for an app's page
+  (name, summary, description markup turned into paragraphs, icon, screenshots, developer, license, homepage,
+  version, the verified mark) and `summary/<id>` for the download and installed sizes. Icons and screenshots come
+  from `dl.flathub.org` (`store/RemoteImages`, an in-memory cache). Only reverse-DNS ids (`Flathub.isAppId`) reach a
+  URL or a command.
+- **Container**: the one picked last (`store` shared preferences, a picker on top with more than one). The store
+  first checks for flatpak; without it, "Install it" runs the distribution's package manager as root (the
+  distributions of `basepkgs.c`: apt, dnf, pacman with `-Syu`, apk, zypper, xbps), then adds Flathub for the user.
+- **Commands** (`core/.../flatpak/FlatpakScripts.kt`), run by `store/FlatpakRunner`: `start` with the current
+  network (as PcWayland's `LaunchActivity`), then `exec` with a pty (`ContainerClient.openShell` with `argv`, as the
+  container's user, or as root for the system installation), reading the pty until EIO. `exec` reports no exit
+  status, so each script runs as `/bin/sh -c "( <script> ); echo __PCSTORE_EXIT=$?"` and `findExitStatus` reads
+  the mark back (PcPrint's drivers do the same):
+
+| What | Script | As |
+| --- | --- | --- |
+| is flatpak there | `command -v flatpak` (exit 3 when missing) | user |
+| install | `flatpak --user remote-add --if-not-exists flathub <repo> && flatpak --user install -y flathub <id>` | user |
+| update one, all | `flatpak --user\|--system update -y [<id>]` | user, root for `--system` |
+| remove | `flatpak --user\|--system uninstall -y <id> && ... uninstall -y --unused` (the app's data stays) | user, root for `--system` |
+| open | `nohup setsid flatpak run <id>` in the background, so it outlives the pty | user |
+| installed | `flatpak list --app --columns=application,name,version,branch,installation,origin` in `$( )` (no terminal, so tab-separated rows) | user |
+| updates | `flatpak --user\|--system remote-ls --updates --app --columns=application,version`, under `@@user` and `@@system` lines | user |
+
+  Install and update progress is read from flatpak's own terminal output (`FlatpakProgress`: the last
+  "n/m ... p%" line, color codes and carriage returns removed). The window reports its display to PcWayland while
+  focused (`TerminalDisplay`), so an app opened from here opens next to it. New apps reach the launcher by
+  PcWayland's app watch (`apps` every 5 s while the container runs): nothing to refresh by hand.
+- **Update notifications** (`store/UpdateCheck.kt`): the switch on the Updates tab (off by default) schedules a
+  periodic JobScheduler job, once a day with any network, persisted across reboots; off cancels it. The job runs the
+  `updates` script in every **running** container (it never starts one) and posts one notification on the channel
+  `store_updates` ("Linux app updates"); tapping it opens the Updates tab of that container
+  (`StoreActivity.EXTRA_TAB`, `EXTRA_CONTAINER`).
+- **For other update checks** (apt, dnf and friends): reuse `FlatpakRunner.run(container, FlatpakTask(script,
+  isRoot))`, which works for any script, not only flatpak's. The store owns the job id and notification id 52901
+  and keeps 52901 to 52909; take another range (for example 52910 and up) and a channel of your own, so the person
+  can turn each off on its own.
 
 ## Protocol
 
