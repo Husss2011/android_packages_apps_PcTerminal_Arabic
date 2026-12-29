@@ -60,6 +60,23 @@ static char *build_shadow_text(const char *old, const void *arg)
 	return build_shadow(old, a->user, a->replaced);
 }
 
+static char *build_antigravity_passwd_text(const char *old, const void *arg)
+{
+	const struct account *a = arg;
+	return build_antigravity_passwd(old, a->user, a->shell);
+}
+
+static char *build_antigravity_group_text(const char *old, const void *arg)
+{
+	return build_antigravity_group(old, ((const struct account *)arg)->user);
+}
+
+static char *build_antigravity_shadow_text(const char *old, const void *arg)
+{
+	(void)arg;
+	return build_antigravity_shadow(old);
+}
+
 static int write_account(const struct container_files *f)
 {
 	static char passwd[ACCOUNT_FILE_MAX];
@@ -69,8 +86,13 @@ static int write_account(const struct container_files *f)
 		find_user_with_uid(passwd, CONTAINER_USER_ID, replaced, sizeof replaced);
 	build_path(f, "bin/bash", path, sizeof path);
 	struct account a = { f->user, access(path, X_OK) ? "/bin/sh" : "/bin/bash", *replaced ? replaced : NULL };
-	return rewrite(f, "etc/passwd", 0644, build_passwd_text, &a) || rewrite(f, "etc/group", 0644, build_group_text, &a) ||
-	       rewrite(f, "etc/shadow", 0600, build_shadow_text, &a);
+	int failed = rewrite(f, "etc/passwd", 0644, build_passwd_text, &a) || rewrite(f, "etc/group", 0644, build_group_text, &a) ||
+		     rewrite(f, "etc/shadow", 0600, build_shadow_text, &a);
+	if (!failed && f->is_antigravity)
+		failed = rewrite(f, "etc/passwd", 0644, build_antigravity_passwd_text, &a) ||
+			 rewrite(f, "etc/group", 0644, build_antigravity_group_text, &a) ||
+			 rewrite(f, "etc/shadow", 0600, build_antigravity_shadow_text, &a);
+	return failed;
 }
 
 static void write_text(const struct container_files *f, const char *rel, const char *text, unsigned mode)
@@ -82,13 +104,34 @@ static void write_text(const struct container_files *f, const char *rel, const c
 
 static void write_sudo_rule(const struct container_files *f)
 {
-	char path[PATH_MAX], rule[128];
+	char path[PATH_MAX], rule[256];
 	build_path(f, "etc/sudoers.d", path, sizeof path);
 	struct stat st;
 	if (stat(path, &st) || !S_ISDIR(st.st_mode))
 		return;
-	snprintf(rule, sizeof rule, "%s ALL=(ALL:ALL) NOPASSWD: ALL\n", f->user);
+	if (f->is_antigravity && strcmp(f->user, ANTIGRAVITY_USER))
+		snprintf(rule, sizeof rule, "%s ALL=(ALL:ALL) NOPASSWD: ALL\n%s ALL=(ALL:ALL) NOPASSWD: ALL\n", f->user, ANTIGRAVITY_USER);
+	else
+		snprintf(rule, sizeof rule, "%s ALL=(ALL:ALL) NOPASSWD: ALL\n", f->user);
 	write_text(f, "etc/sudoers.d/pc-containerd", rule, 0440);
+}
+
+static void link_antigravity_home(const struct container_files *f)
+{
+	char dir[PATH_MAX], link_path[PATH_MAX];
+	struct stat st;
+	if (!f->is_antigravity || !strcmp(f->user, ANTIGRAVITY_USER))
+		return;
+	build_path(f, "home", dir, sizeof dir);
+	make_dirs(dir, 0755);
+	build_path(f, "home/" ANTIGRAVITY_USER, link_path, sizeof link_path);
+	if (!lstat(link_path, &st)) {
+		if (!S_ISLNK(st.st_mode))
+			return;
+		unlink(link_path);
+	}
+	if (symlink(f->user, link_path))
+		return;
 }
 
 static int is_dir(const struct container_files *f, const char *rel)
@@ -216,6 +259,7 @@ int write_container_files(const struct container_files *f)
 	char text[512];
 	int failed = write_account(f);
 	write_sudo_rule(f);
+	link_antigravity_home(f);
 	write_polkit_rule(f);
 	build_hosts(f->name, text, sizeof text);
 	write_text(f, "etc/hosts", text, 0644);

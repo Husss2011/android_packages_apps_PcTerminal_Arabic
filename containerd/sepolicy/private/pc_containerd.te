@@ -64,3 +64,5 @@ allow pc_containerd hal_graphics_allocator:fd use;
 #   domain.te forbids to every domain but init, kernel and recovery (neverallow ... block_device:blk_file
 #   { open read write }): the watcher needs a domain of its own that is not a coredomain, or a relabel of the
 #   disks it reads.
+#   Antigravity SSH key sync: reading /data/user/<user>/com.google.android.apps.antigravity/files/vm_ssh_id_rsa.pub
+#   (app_data_file) in antigravity.c; runs while permissive and needs a dedicated rule or broker once enforcing.

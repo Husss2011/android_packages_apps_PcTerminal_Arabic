@@ -16,7 +16,7 @@
 
 static char rootfs[64], cgroup_dir[128];
 static struct mount_step plan[2];
-static const struct sys_env env = { "", "", "", "/sys/fs/cgroup", "/proc", "/dev", "", 0, NULL, NULL, NULL, NULL, NULL, NULL };
+static const struct sys_env env = { "", "", "", "/sys/fs/cgroup", "/proc", "/dev", "", 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
 
 static int read_status_field(int pid, const char *field, char *out, size_t cap)
 {
@@ -86,7 +86,7 @@ static void the_init_adopts_reaps_and_ends_commands(void)
 	CHECK(!mkdir(cgroup_dir, 0755));
 	plan[0] = (struct mount_step){ .kind = MOUNT_PROC, .source = "proc", .target = "/proc" };
 	plan[1] = (struct mount_step){ .kind = MOUNT_RBIND, .source = "/usr", .target = "/usr" };
-	struct start_spec spec = { "reaper", rootfs, cgroup_dir, "tester", ID_BASE, 0, plan, 2, NULL, 0 };
+	struct start_spec spec = { "reaper", rootfs, cgroup_dir, "tester", ID_BASE, 0, plan, 2, NULL, 0, 0 };
 	int init = -1;
 	CHECK(!linux_sys_ops()->start_init(&env, &spec, &init) && init > 0);
 

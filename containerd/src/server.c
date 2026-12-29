@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 #include "accounts.h"
+#include "antigravity.h"
 #include "audio.h"
 #include "autostart.h"
 #include "backup.h"
@@ -286,8 +287,11 @@ static const char *start_container(struct request *q, const struct container *c,
 	struct mount_step plan[MOUNT_STEPS_MAX];
 	char own_home[PATH_MAX];
 	const struct sys_env *env = q->s->env;
+	struct pc_features features;
+	read_user_features(env, q->user, &features);
+	int is_antigravity = is_antigravity_container(&features, c->name);
 	struct plan_input in = { env->dev, env->media_root, env->wayland_root, q->user, c->user, env->x11_bundle, env->external_root != NULL,
-				 env->system_fonts, env->product_fonts, NULL };
+				 env->system_fonts, env->product_fonts, NULL, is_antigravity };
 	if (c->own_home) {
 		prepare_own_home(q, c);
 		build_own_home_path(env->media_root, q->user, c->name, own_home, sizeof own_home);
@@ -303,14 +307,13 @@ static const char *start_container(struct request *q, const struct container *c,
 		fprintf(stderr, "pc-containerd: %s: no sound pipes\n", c->name);
 	prepare_wayland_dir(q->s, q->user);
 	open_container_dirs(&q->st, q->user, c->name); /* containers made before the folders were 0711 */
-	struct start_spec spec = { c->name, rootfs, cgroup_dir, c->user, c->id_base, read_storage_uid(q), plan, count, resolv, c->own_home };
+	struct start_spec spec = { c->name, rootfs, cgroup_dir, c->user, c->id_base, read_storage_uid(q), plan, count, resolv, c->own_home,
+				   is_antigravity };
 	if (count < 0 || q->s->ops->start_init(env, &spec, &pid)) {
 		rmdir(cgroup_dir);
 		return "start_failed";
 	}
 	sync_media(env, q->s->ops, pid, c->id_base);
-	struct pc_features features;
-	read_user_features(env, q->user, &features);
 	sync_host_devices(env, q->s->ops, pid, c->id_base, &features);
 	return NULL;
 }
@@ -628,6 +631,19 @@ static const char *handle_stop(struct request *q)
 	return NULL;
 }
 
+/* Keeps features.json in sync when the container chosen for Antigravity is renamed or deleted. */
+static void update_antigravity_name(const struct request *q, const char *old_name, const char *new_name)
+{
+	struct pc_features f;
+	char path[PATH_MAX];
+	build_features_path(q->s->env, q->user, path, sizeof path);
+	read_features(path, &f);
+	if (!is_antigravity_container(&f, old_name))
+		return;
+	snprintf(f.antigravity, sizeof f.antigravity, "%s", new_name ? new_name : "");
+	save_features(path, &f);
+}
+
 static const char *handle_delete(struct request *q)
 {
 	struct container c;
@@ -638,6 +654,7 @@ static const char *handle_delete(struct request *q)
 	if (remove_container(&q->st, q->user, c.name))
 		return "io";
 	remove_audio_fifos(q->s->env->wayland_root, q->user, c.name);
+	update_antigravity_name(q, c.name, NULL);
 	send_ok(q);
 	return NULL;
 }
@@ -684,6 +701,7 @@ static const char *handle_rename(struct request *q)
 	if (c.own_home)
 		rename_own_home_folder(q, c.name, new_name);
 	remove_audio_fifos(q->s->env->wayland_root, q->user, c.name); /* the next start makes the new name's */
+	update_antigravity_name(q, c.name, new_name);
 	if (find_container(&q->st, q->user, new_name, &renamed))
 		return "io";
 	send_container(q, &renamed);
@@ -869,7 +887,7 @@ static int build_session_target(struct request *q, const struct container *c, st
 	int root = open_rootfs(q, c);
 	build_cgroup_path(q, c->name, cgroup_dir, sizeof cgroup_dir);
 	*t = (struct session_target){ q->s->env, q->s->ops, root, cgroup_dir, find_running_init(q, c->name), c->id_base, x.env.vars, x.home,
-				      c->name, &x.settings, c->distro };
+				      c->name, &x.settings, c->distro, c->user };
 	return root >= 0 && t->init_pid > 0 && !build_exec_env(&x.env, &in, NULL, NULL, 0);
 }
 
@@ -1847,6 +1865,7 @@ static void write_features(struct jw *w, const struct sys_env *env, const struct
 	jw_key_bool(w, "kvm", f->kvm);
 	jw_key_bool(w, "screen_reader", f->screen_reader);
 	jw_key_string(w, "vpn", f->vpn_follow ? "follow" : "bypass");
+	jw_key_string_or_null(w, "antigravity", *f->antigravity ? f->antigravity : NULL);
 	jw_key_bool(w, "kvm_available", has_host_kvm(env));
 	jw_key_int(w, "gamepad_nodes", list_gamepad_nodes(env, &pads));
 }
@@ -1865,18 +1884,21 @@ static void sync_running_devices(const struct request *q, const struct pc_featur
 
 static int has_feature_members(const struct json *j)
 {
-	return json_find(j, "gamepads") || json_find(j, "kvm") || json_find(j, "vpn") || json_find(j, "screen_reader");
+	return json_find(j, "gamepads") || json_find(j, "kvm") || json_find(j, "vpn") || json_find(j, "screen_reader") ||
+	       json_find(j, "antigravity");
 }
 
 static const char *handle_features(struct request *q)
 {
 	struct pc_features f;
-	char path[PATH_MAX];
+	char path[PATH_MAX], prev_antigravity[sizeof f.antigravity];
 	build_features_path(q->s->env, q->user, path, sizeof path);
 	read_features(path, &f);
+	snprintf(prev_antigravity, sizeof prev_antigravity, "%s", f.antigravity);
 	if (has_feature_members(q->j)) {
 		if (merge_features(&f, q->j))
-			return fail(q, "bad_request", "gamepads, kvm and screen_reader are true or false, vpn is follow or bypass");
+			return fail(q, "bad_request",
+				    "gamepads, kvm and screen_reader are true or false, vpn is follow or bypass, antigravity is a container name or null");
 		snprintf(path, sizeof path, "%s/%u", q->s->env->data_root, q->user);
 		if (make_dirs(path, 0711))
 			return "io";
@@ -1886,6 +1908,19 @@ static const char *handle_features(struct request *q)
 		sync_running_devices(q, &f);
 		if (json_find(q->j, "vpn"))
 			apply_network_policy(q->s->env, q->s->ops, q->user, &f, -1);
+		if (json_find(q->j, "antigravity") && strcmp(prev_antigravity, f.antigravity)) {
+			struct container c;
+			struct session_target t;
+			if (*prev_antigravity && !find_container(&q->st, q->user, prev_antigravity, &c) &&
+			    find_running_init(q, c.name) > 0 && !q->s->env->is_rootless) {
+				if (build_session_target(q, &c, &t))
+					stop_antigravity_ssh(&t);
+				if (t.root_fd >= 0)
+					close(t.root_fd);
+			}
+			if (*f.antigravity && !find_container(&q->st, q->user, f.antigravity, &c) && find_running_init(q, c.name) > 0)
+				start_user_session(q, &c, 0);
+		}
 	}
 	struct jw w;
 	begin_reply(q, &w);

@@ -49,7 +49,7 @@ static const char *const BUNDLE_PROGRAMS[] = { "dbus-daemon", "xwayland-satellit
 static int start(void)
 {
 	int root = open(rootfs, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-	struct session_target t = { &fake_env, &fake_ops, root, cgroup_dir, INIT_PID, ID_BASE, ENVP, "/home/mateus", "debian", NULL };
+	struct session_target t = { &fake_env, &fake_ops, root, cgroup_dir, INIT_PID, ID_BASE, ENVP, "/home/mateus", "debian", NULL, NULL, "mateus" };
 	int started = start_session(&t);
 	close(root);
 	return started;

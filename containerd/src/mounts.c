@@ -113,6 +113,9 @@ int build_mount_plan(const struct plan_input *in, struct mount_step *steps, int 
 	struct mount_step *android = in->own_home ? add(&p, MOUNT_STORAGE, source, ANDROID_STORAGE_TARGET) : NULL;
 	if (android)
 		android->is_optional = 1;
+	struct mount_step *shared = in->has_shared_storage && in->media_root ? add(&p, MOUNT_STORAGE, source, SHARED_STORAGE_TARGET) : NULL;
+	if (shared)
+		shared->is_optional = 1;
 	/* Android's fonts for CJK, emoji and every script, whatever the distro has: read-only, as their partitions. */
 	const char *const fonts[][2] = { { in->system_fonts, FONTS_ROOT "/system" }, { in->product_fonts, FONTS_ROOT "/product" } };
 	for (size_t i = 0; i < sizeof fonts / sizeof *fonts; i++) {

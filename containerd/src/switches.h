@@ -15,6 +15,7 @@ struct pc_features {
 	int kvm;        /* /dev/kvm when the host has it */
 	int vpn_follow; /* the containers' traffic goes through Android's active VPN; 0 bypasses it */
 	int screen_reader; /* Orca starts with every container's session; off by default, the one switch that is */
+	char antigravity[32]; /* the container serving Google Antigravity on 127.0.0.1:2222, or "" when off */
 };
 
 void init_features(struct pc_features *f);
@@ -26,3 +27,5 @@ int save_features(const char *path, const struct pc_features *f);
 /* <data_root>/<user>/features.json */
 void read_user_features(const struct sys_env *env, unsigned user, struct pc_features *f);
 void build_features_path(const struct sys_env *env, unsigned user, char *out, size_t cap);
+/* True when name is the container chosen for Antigravity. */
+int is_antigravity_container(const struct pc_features *f, const char *name);

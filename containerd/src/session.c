@@ -13,6 +13,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "antigravity.h"
 #include "audio.h"
 #include "autostart.h"
 #include "basepkgs.h"
@@ -269,6 +270,36 @@ static int is_screen_reader_off(const struct session_target *t)
 	return !f.screen_reader;
 }
 
+/* ---- Google Antigravity SSH bridge ------------------------------------------------------------ */
+
+static void build_antigravity_sshd(struct command *c, program_paths paths)
+{
+	char script[SCRIPT_MAX];
+	if (build_antigravity_sshd_script(paths[1], paths[2], script, sizeof script))
+		return;
+	add_arg(c, "%s", paths[0]);
+	add_arg(c, "-c");
+	add_arg(c, "%s", script);
+}
+
+static void build_antigravity_dropbear(struct command *c, program_paths paths)
+{
+	char script[SCRIPT_MAX];
+	if (build_antigravity_dropbear_script(paths[1], paths[2], script, sizeof script))
+		return;
+	add_arg(c, "%s", paths[0]);
+	add_arg(c, "-c");
+	add_arg(c, "%s", script);
+}
+
+static int is_antigravity_off(const struct session_target *t)
+{
+	struct pc_features f;
+	unsigned user = t->id_base >= HOST_ID_START ? (t->id_base - HOST_ID_START) / AID_USER_OFFSET : 0;
+	read_user_features(t->env, user, &f);
+	return !is_antigravity_container(&f, t->name);
+}
+
 /* ---- PipeWire's Android sink ---------------------------------------------------------------- */
 
 /* Started by PipeWire itself once its socket listens: no systemd orders them here. */
@@ -394,6 +425,11 @@ static const struct piece PIECES[] = {
 	  { { { "xwayland-satellite", "Xwayland" }, build_satellite, 1 }, { { "xwayland-satellite", "Xwayland" }, build_satellite, 0 } },
 	  NULL, 0, NULL },
 	{ "tray-x11", { "pc-tray-x11" }, { { { "pc-tray-x11" }, build_tray, 1 } }, NULL, 0, NULL },
+	{ "antigravity-ssh",
+	  { "sshd", "dropbear" },
+	  { { { "sh", "sshd", "ssh-keygen" }, build_antigravity_sshd, 0 },
+	    { { "sh", "dropbear", "dropbearkey" }, build_antigravity_dropbear, 0 } },
+	  prepare_antigravity_container, 1, is_antigravity_off },
 };
 
 static int has_line(const char *text, const char *line)
@@ -485,6 +521,10 @@ int start_session(const struct session_target *t)
 	int started = 0;
 	/* Requests are served by one process per connection: two execs at once must not both start a piece. */
 	flock(t->root_fd, LOCK_EX);
+	/* Keep Antigravity's authorized_keys fresh even when sshd is already running (the app may have just
+	 * generated vm_ssh_id_rsa.pub on first launch). */
+	if (!is_antigravity_off(t))
+		prepare_antigravity_container(t);
 	if (list_group_programs(t->cgroup_dir, t->env->proc, programs, sizeof programs) >= 0)
 		for (size_t i = 0; i < sizeof PIECES / sizeof *PIECES; i++)
 			started += !(PIECES[i].is_done && PIECES[i].is_done(t)) && !is_running(&PIECES[i], programs) &&

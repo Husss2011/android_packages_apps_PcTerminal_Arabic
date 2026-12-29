@@ -24,6 +24,7 @@ struct sys_env {
 	const char *tzdata;        /* Android's time zones (bionic's tzdata); NULL: none */
 	const char *system_fonts;  /* /system/fonts, bound read-only in every container; NULL: none */
 	const char *product_fonts; /* /product/fonts */
+	const char *app_data_root; /* /data/user: Android per-user app data (Antigravity vm_ssh_id_rsa.pub); NULL: none */
 };
 
 struct start_spec {
@@ -37,6 +38,7 @@ struct start_spec {
 	int plan_count;
 	const char *resolv_conf; /* text for /etc/resolv.conf, or NULL to leave it */
 	int is_own_home;         /* the home is the container's own: no Android folder names in it, /etc/skel as its start */
+	int is_antigravity;      /* also set up the "droid" alias and /home/droid link for Google Antigravity */
 };
 
 /* A running container the daemon acts on: its external volumes are brought up to date (README, "External

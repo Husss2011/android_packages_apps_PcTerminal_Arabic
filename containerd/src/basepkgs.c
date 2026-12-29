@@ -53,7 +53,7 @@ static const struct base_profile APT = {
 	"pipewire pipewire-pulse wireplumber",
 	"libpipewire-0.3-modules libspa-0.2-modules pipewire-alsa libpulse0 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 "
 	"libgl1 libegl1 libgles2 libgbm1 libwayland-egl1 mesa-vulkan-drivers mesa-va-drivers intel-media-va-driver i965-va-driver vainfo "
-	"xdg-desktop-portal",
+	"xdg-desktop-portal openssh-server",
 };
 
 static const struct base_profile DNF = {
@@ -63,7 +63,7 @@ static const struct base_profile DNF = {
 	"pipewire pipewire-pulseaudio wireplumber",
 	"pipewire-alsa pulseaudio-libs mesa-dri-drivers mesa-libEGL mesa-libgbm mesa-libGL libwayland-egl "
 	"mesa-vulkan-drivers mesa-va-drivers libva-intel-media-driver intel-media-driver libva-intel-driver libva-utils "
-	"xdg-desktop-portal",
+	"xdg-desktop-portal openssh-server",
 };
 
 /*
@@ -78,7 +78,7 @@ static const struct base_profile PACMAN = {
 	"pacman -Su --needed --noconfirm",
 	"pipewire pipewire-pulse wireplumber",
 	"pipewire-alsa libpulse mesa vulkan-intel vulkan-radeon vulkan-nouveau vulkan-swrast vulkan-virtio "
-	"intel-media-driver libva-intel-driver libva-utils xdg-desktop-portal",
+	"intel-media-driver libva-intel-driver libva-utils xdg-desktop-portal openssh",
 };
 
 static const struct base_profile APK = {
@@ -88,7 +88,7 @@ static const struct base_profile APK = {
 	"pipewire pipewire-pulse wireplumber",
 	"pipewire-alsa libpulse mesa-dri-gallium mesa-egl mesa-gbm mesa-gl wayland-libs-egl mesa-vulkan-intel "
 	"mesa-vulkan-ati mesa-vulkan-nouveau mesa-vulkan-swrast mesa-vulkan-virtio mesa-va-gallium intel-media-driver "
-	"libva-intel-driver libva-utils xdg-desktop-portal",
+	"libva-intel-driver libva-utils xdg-desktop-portal openssh-server",
 };
 
 static const struct base_profile ZYPPER = {
@@ -98,7 +98,7 @@ static const struct base_profile ZYPPER = {
 	"pipewire pipewire-pulseaudio wireplumber",
 	"pipewire-alsa libpulse0 Mesa-dri Mesa-libEGL1 Mesa-libGL1 libgbm1 libwayland-egl1 libvulkan_intel "
 	"libvulkan_radeon libvulkan_nouveau libvulkan_virtio libvulkan_lvp Mesa-gallium Mesa-libva intel-media-driver "
-	"intel-vaapi-driver libva-utils xdg-desktop-portal",
+	"intel-vaapi-driver libva-utils xdg-desktop-portal openssh-server",
 };
 
 /* Void is not checked against its repository: the sound packages are the ones its handbook names. */
@@ -108,7 +108,7 @@ static const struct base_profile XBPS = {
 	"xbps-install -y",
 	"pipewire wireplumber",
 	"libpulse alsa-pipewire mesa-dri libEGL libgbm libGL mesa-vulkan-intel mesa-vulkan-radeon mesa-vulkan-lvp "
-	"mesa-vaapi intel-media-driver libva-intel-driver libva-utils xdg-desktop-portal",
+	"mesa-vaapi intel-media-driver libva-intel-driver libva-utils xdg-desktop-portal openssh",
 };
 
 /* ---- the distributions ---------------------------------------------------------------------- */

@@ -5,7 +5,7 @@
 #pragma once
 #include <stddef.h>
 
-#define MOUNT_STEPS_MAX 32 /* build_mount_plan makes 29 at most */
+#define MOUNT_STEPS_MAX 32 /* build_mount_plan makes 30 at most */
 
 enum mount_kind {
 	MOUNT_PROC,    /* a proc of the container's pid namespace */
@@ -41,10 +41,13 @@ struct plan_input {
 	const char *system_fonts; /* /system/fonts, or NULL */
 	const char *product_fonts;
 	const char *own_home; /* host folder of the container's own home (build_own_home_path), or NULL: the home is the storage */
+	int has_shared_storage; /* also mount Android's storage at /mnt/shared (Google Antigravity / AVF terminal layout) */
 };
 
 /* Where Android's storage is inside a container with its own home. */
 #define ANDROID_STORAGE_TARGET "/mnt/android"
+/* Where Android's storage is mounted for Google Antigravity / AVF terminal compatibility. */
+#define SHARED_STORAGE_TARGET "/mnt/shared"
 
 /* <media_root>/<user_id>/linux/<name>/home: in the person's storage, so Android shows it at linux/<name>/home. */
 void build_own_home_path(const char *media_root, unsigned user_id, const char *name, char *out, size_t cap);

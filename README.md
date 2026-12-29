@@ -720,7 +720,8 @@ tools/typecheck.sh                           # compiles core + Compose UI agains
 - `BoardConfig.mk`: `SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += packages/apps/PcTerminal/containerd/sepolicy/private`
 - Modules: `pc-containerd` (`cc_binary`, system_ext, with `pc-containerd.rc`), `PcTerminalCore`
   (`java_library`, host supported), `PcTerminalCoreTests`, `PcTerminal` (`android_app`, platform certificate,
-  privileged, uses `xz-java`).
+  privileged, uses `xz-java`), and `PcTerminalAntigravity` (`android_app`, `antigravity-shim/`,
+  `com.android.virtualization.terminal` bridge shim, default `testkey`, privileged).
 
 ## SELinux
 
@@ -831,6 +832,36 @@ or System V semaphores (X11's MIT-SHM, some databases) fail inside; `CONFIG_BINF
   and urxvt (1015) coordinates are not sent, so X10 stops at column and row 223.
 - `/data/linux` is encrypted with the system's device key, not the user's credential key.
 - The daemon does not track the commands it started: no exit status, no list of sessions.
+
+## Antigravity
+
+Google Antigravity (`com.google.android.apps.antigravity`) expects the Android Virtualization Framework Linux
+Terminal contract (`com.android.virtualization.terminal.provider`, `SHARE_DIRECTORY`, and loopback SSH on
+`127.0.0.1:2222` as user `droid` with Android storage at `/mnt/shared`). PcTerminal implements this contract
+across two APKs backed by a chosen container (Settings -> **Google Antigravity**):
+
+- **Bridge shim (`PcTerminalAntigravity`, `antigravity-shim/`):** Builds as package
+  `com.android.virtualization.terminal` (`versionCode=2000000000`, `android:enabled="true"`, no launcher icon,
+  signed with the default `testkey` to match AOSP's `VmTerminalApp`). It declares
+  `com.android.virtualization.terminal.permission.MANAGE_TERMINAL`, serves
+  `com.android.virtualization.terminal.provider` (`getVmStatus`, `setAutoPortForwardEnabled`), handles
+  `com.android.virtualization.terminal.action.SHARE_DIRECTORY` (matching `scheme="content"` URIs and returning
+  a clean reply `Intent` without grant flags), and redirects `android.virtualization.VM_TERMINAL` to
+  `org.lineageos.pcterminal`. Public calls verify that the caller is `com.google.android.apps.antigravity`.
+- **Internal bridge (`PcTerminal`, `org.lineageos.pcterminal`):** Exposes
+  `org.lineageos.pcterminal.antigravity.internal` (restricted to system-app
+  `com.android.virtualization.terminal` or `com.google.android.apps.antigravity`), starts the container chosen
+  in Settings -> **Google Antigravity** on demand, relays change notifications back through the shim, and relies
+  on `pc-containerd`'s shared host network namespace (so localhost ports need no forwarding proxy).
+- **Container bridge:** For the chosen container (`features.antigravity`), `pc-containerd` mounts Android's
+  storage at `/mnt/shared`, adds the `droid` alias (uid/gid 1000, passwordless sudo, `/home/droid` linked to
+  the user's home), syncs `/data/user/<userId>/com.google.android.apps.antigravity/files/vm_ssh_id_rsa.pub`
+  into `/var/lib/pc-containerd/antigravity/authorized_keys`, and runs `sshd` (or `dropbear`) on `127.0.0.1:2222`
+  with public-key-only authentication. New and provisioned containers install `openssh-server` (`openssh` on
+  Arch/Void) as an optional base package.
+- **Storage access:** `com.google.android.apps.antigravity` requires All files access
+  (`MANAGE_EXTERNAL_STORAGE`) to deploy `.language_server_shim` and workspace configuration into the selected
+  directory's `.gemini` folder.
 
 ## License
 

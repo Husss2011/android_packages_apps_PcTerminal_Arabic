@@ -114,4 +114,8 @@
     <string name="settings_title">Settings</string>
     <string name="setting_shift_arrows">Shift+Left and Shift+Right switch tabs</string>
     <string name="setting_shift_arrows_hint">When on, programs in the terminal no longer get these keys.</string>
+    <string name="setting_antigravity_title">Google Antigravity</string>
+    <string name="setting_antigravity_hint">Choose a container for the Google Antigravity app. It needs openssh-server or dropbear, shares Android files at /mnt/shared and listens on 127.0.0.1:2222.</string>
+    <string name="setting_antigravity_off">Off</string>
+    <string name="setting_antigravity_no_containers">Install a distribution to use it with Antigravity.</string>
 </resources>

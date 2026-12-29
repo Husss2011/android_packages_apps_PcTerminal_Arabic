@@ -377,7 +377,7 @@ static int enter_root(struct setup *u, int status)
 static void write_inside(struct setup *u)
 {
 	char home[128];
-	struct container_files f = { "", u->spec->name, u->spec->user, u->spec->resolv_conf };
+	struct container_files f = { "", u->spec->name, u->spec->user, u->spec->resolv_conf, u->spec->is_antigravity };
 	sethostname(u->spec->name, strlen(u->spec->name));
 	write_container_files(&f);
 	snprintf(home, sizeof home, "/home/%s", u->spec->user);
@@ -1142,7 +1142,7 @@ const struct sys_env *linux_sys_env(void)
 {
 	static const struct sys_env env = { "/data/linux", "/data/media", "/data/misc/pc-wayland", "/sys/fs/cgroup",
 					    "/proc", "/dev", "/data/system/packages.list", 0, "/system_ext/pc-x11", "/mnt/media_rw", "/sys",
-					    "/apex/com.android.tzdata/etc/tz/tzdata", "/system/fonts", "/product/fonts" };
+					    "/apex/com.android.tzdata/etc/tz/tzdata", "/system/fonts", "/product/fonts", "/data/user" };
 	return &env;
 }
 

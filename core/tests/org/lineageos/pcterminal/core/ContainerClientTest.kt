@@ -102,4 +102,20 @@ class ContainerClientTest {
         ContainerClient(transport).resize("PTY", 50, 132)
         assertEquals("""{"id":1,"cmd":"resize","rows":50,"cols":132}""" + "\n" to "PTY", transport.sent.single())
     }
+
+    @Test
+    fun readsAndUpdatesAntigravityFeature() {
+        val transport = ScriptedTransport(
+            reply("""{"id":1,"ok":true,"gamepads":true,"kvm":true,"screen_reader":false,"vpn":"follow","antigravity":"debian","kvm_available":true,"gamepad_nodes":0}"""),
+            reply("""{"id":2,"ok":true,"gamepads":true,"kvm":true,"screen_reader":false,"vpn":"follow","antigravity":null,"kvm_available":true,"gamepad_nodes":0}"""),
+        )
+        val client = ContainerClient(transport)
+        val enabled = (client.features(FeaturesUpdate(antigravity = "debian")) as DaemonResult.Ok).value
+        assertEquals("""{"id":1,"cmd":"features","antigravity":"debian"}""" + "\n", transport.sent[0].first)
+        assertEquals("debian", enabled.antigravity)
+
+        val disabled = (client.features(FeaturesUpdate(antigravity = "")) as DaemonResult.Ok).value
+        assertEquals("""{"id":2,"cmd":"features","antigravity":null}""" + "\n", transport.sent[1].first)
+        assertNull(disabled.antigravity)
+    }
 }

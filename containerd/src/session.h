@@ -24,6 +24,7 @@ struct session_target {
 	const char *name;       /* the container's name: its sound pipes (audio.h) */
 	const struct pc_settings *settings; /* Android's (settings.h), or NULL */
 	const char *distro;     /* the container's distribution (basepkgs.h), or NULL */
+	const char *user;       /* the container's account name (antigravity.h), or NULL */
 };
 
 /* The number of pieces started. Missing programs and failed starts are skipped, never an error. */

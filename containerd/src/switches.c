@@ -5,13 +5,17 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "ids.h"
 #include "util.h"
 
 #define VPN_FOLLOW "follow"
 #define VPN_BYPASS "bypass"
 #define FEATURES_TEXT_MAX 1024
 
-void init_features(struct pc_features *f) { *f = (struct pc_features){ .gamepads = 1, .kvm = 1, .vpn_follow = 1, .screen_reader = 0 }; }
+void init_features(struct pc_features *f)
+{
+	*f = (struct pc_features){ .gamepads = 1, .kvm = 1, .vpn_follow = 1, .screen_reader = 0, .antigravity = "" };
+}
 
 static int merge_flag(const struct json *j, const char *key, int *out)
 {
@@ -35,12 +39,33 @@ static int merge_vpn(const struct json *j, struct pc_features *f)
 	return 0;
 }
 
+static int merge_antigravity(const struct json *j, struct pc_features *f)
+{
+	const struct json *m = json_find(j, "antigravity");
+	if (!m)
+		return 0;
+	if (m->type == JSON_NULL) {
+		f->antigravity[0] = 0;
+		return 0;
+	}
+	if (m->type != JSON_STRING)
+		return -1;
+	if (!*m->str) {
+		f->antigravity[0] = 0;
+		return 0;
+	}
+	if (!is_valid_name(m->str))
+		return -1;
+	snprintf(f->antigravity, sizeof f->antigravity, "%s", m->str);
+	return 0;
+}
+
 int merge_features(struct pc_features *f, const struct json *j)
 {
 	if (!j || j->type != JSON_OBJECT)
 		return -1;
 	return merge_flag(j, "gamepads", &f->gamepads) | merge_flag(j, "kvm", &f->kvm) | merge_flag(j, "screen_reader", &f->screen_reader) |
-	       merge_vpn(j, f);
+	       merge_vpn(j, f) | merge_antigravity(j, f);
 }
 
 void read_features(const char *path, struct pc_features *f)
@@ -65,6 +90,7 @@ int save_features(const char *path, const struct pc_features *f)
 	jw_key_bool(&w, "kvm", f->kvm);
 	jw_key_bool(&w, "screen_reader", f->screen_reader);
 	jw_key_string(&w, "vpn", f->vpn_follow ? VPN_FOLLOW : VPN_BYPASS);
+	jw_key_string_or_null(&w, "antigravity", *f->antigravity ? f->antigravity : NULL);
 	jw_end_object(&w);
 	int failed = save_text_file(path, jw_line(&w), 0600);
 	jw_free(&w);
@@ -81,4 +107,9 @@ void read_user_features(const struct sys_env *env, unsigned user, struct pc_feat
 	char path[PATH_MAX];
 	build_features_path(env, user, path, sizeof path);
 	read_features(path, f);
+}
+
+int is_antigravity_container(const struct pc_features *f, const char *name)
+{
+	return f && name && *name && *f->antigravity && !strcmp(f->antigravity, name);
 }

@@ -6,6 +6,10 @@
     package="org.lineageos.pcterminal"
     android:sharedUserId="android.uid.system">
 
+    <queries>
+        <package android:name="com.android.virtualization.terminal" />
+    </queries>
+
     <!-- Downloads the distributions from images.linuxcontainers.org. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- The name servers of the active network go into the container. -->
@@ -75,5 +79,12 @@
         <service
             android:name=".DiskReturnService"
             android:exported="false" />
+
+        <!-- Internal bridge queried by the com.android.virtualization.terminal shim APK, backed by the
+             container chosen in Settings. -->
+        <provider
+            android:name=".AntigravityProvider"
+            android:authorities="org.lineageos.pcterminal.antigravity.internal"
+            android:exported="true" />
     </application>
 </manifest>

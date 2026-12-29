@@ -17,7 +17,7 @@ static int find_step(const char *target)
 static void builds_the_plan_for_one_user(void)
 {
 	struct plan_input in = { "/dev", "/data/media", "/data/misc/pc-wayland", 10, "mateus", "/system_ext/pc-x11", 1,
-				 "/system/fonts", "/product/fonts", NULL };
+				 "/system/fonts", "/product/fonts", NULL, 0 };
 	count = build_mount_plan(&in, steps, MOUNT_STEPS_MAX);
 	CHECK(count > 10);
 	int fonts = find_step("/run/pc-fonts/system"); /* Android's fonts, after /run */
@@ -53,14 +53,23 @@ static void builds_the_plan_for_one_user(void)
 
 static void no_bundle_no_mount(void)
 {
-	struct plan_input in = { "/dev", "/data/media", "/data/misc/pc-wayland", 10, "mateus", NULL, 0, NULL, NULL, NULL };
+	struct plan_input in = { "/dev", "/data/media", "/data/misc/pc-wayland", 10, "mateus", NULL, 0, NULL, NULL, NULL, 0 };
 	count = build_mount_plan(&in, steps, MOUNT_STEPS_MAX);
-	CHECK(count > 0 && find_step("/run/pc-x11") < 0);
+	CHECK(count > 0 && find_step("/run/pc-x11") < 0 && find_step("/mnt/shared") < 0);
+}
+
+static void antigravity_mounts_shared_storage(void)
+{
+	struct plan_input in = { "/dev", "/data/media", "/data/misc/pc-wayland", 10, "mateus", NULL, 0, NULL, NULL, NULL, 1 };
+	count = build_mount_plan(&in, steps, MOUNT_STEPS_MAX);
+	int shared = find_step("/mnt/shared");
+	CHECK(shared >= 0 && steps[shared].kind == MOUNT_STORAGE && steps[shared].is_optional &&
+	      !strcmp(steps[shared].source, "/data/media/10"));
 }
 
 static void a_small_table_is_never_overrun(void)
 {
-	struct plan_input in = { "/dev", "/data/media", "/data/misc/pc-wayland", 0, "user", NULL, 0, NULL, NULL, NULL };
+	struct plan_input in = { "/dev", "/data/media", "/data/misc/pc-wayland", 0, "user", NULL, 0, NULL, NULL, NULL, 0 };
 	CHECK(build_mount_plan(&in, steps, 3) == -1);
 }
 
@@ -68,6 +77,7 @@ int main(void)
 {
 	RUN(builds_the_plan_for_one_user);
 	RUN(no_bundle_no_mount);
+	RUN(antigravity_mounts_shared_storage);
 	RUN(a_small_table_is_never_overrun);
 	return CHECK_DONE();
 }
