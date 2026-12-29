@@ -176,4 +176,8 @@
         <item quantity="many">%1$d приложений Flatpak</item>
         <item quantity="other">%1$d приложения Flatpak</item>
     </plurals>
+    <string name="setting_antigravity_title">Google Antigravity</string>
+    <string name="setting_antigravity_hint">Выберите контейнер, который использует Google Antigravity.</string>
+    <string name="setting_antigravity_off">Выкл</string>
+    <string name="setting_antigravity_no_containers">Установите дистрибутив, чтобы использовать его с Antigravity.</string>
 </resources>

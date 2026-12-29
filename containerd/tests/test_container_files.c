@@ -31,7 +31,7 @@ static void writes_account_hosts_and_dns(void)
 		 "touch bin/bash && chmod 755 bin/bash && ln -s ../run/systemd/resolve/stub-resolv.conf etc/resolv.conf",
 		 root);
 	CHECK(!system(cmd));
-	struct container_files f = { root, "debian", "mateus", "nameserver 1.1.1.1\n" };
+	struct container_files f = { root, "debian", "mateus", "nameserver 1.1.1.1\n", 0 };
 	CHECK(!write_container_files(&f));
 	CHECK_STR(read_back("etc/passwd"), "root:x:0:0::/root:/bin/sh\nmateus:x:1000:1000:mateus:/home/mateus:/bin/bash\n");
 	CHECK_STR(read_back("etc/group"), "root:x:0:\nwheel:x:10:mateus\nmateus:x:1000:\n");
@@ -46,7 +46,7 @@ static void writes_account_hosts_and_dns(void)
 	snprintf(cmd, sizeof cmd, "%s/run/user/1000", root);
 	CHECK(!stat(cmd, &st) && S_ISDIR(st.st_mode) && (st.st_mode & 0777) == 0700);
 
-	struct container_files keep = { root, "debian", "mateus", NULL };
+	struct container_files keep = { root, "debian", "mateus", NULL, 0 };
 	CHECK(!write_container_files(&keep));
 	CHECK_STR(read_back("etc/resolv.conf"), "nameserver 1.1.1.1\n"); /* no dns: left as it was */
 	snprintf(cmd, sizeof cmd, "rm -rf %s", root);
@@ -63,7 +63,7 @@ static void files_keep_their_modes_under_any_umask(void)
 		 "printf 'root:x:0:\\n' > etc/group && printf 'root:*:1:0:::::\\n' > etc/shadow", root);
 	CHECK(!system(cmd));
 	mode_t old = umask(077);
-	struct container_files f = { root, "debian", "mateus", "nameserver 1.1.1.1\n" };
+	struct container_files f = { root, "debian", "mateus", "nameserver 1.1.1.1\n", 0 };
 	CHECK(!write_container_files(&f));
 	umask(old);
 	const char *readable[] = { "etc/resolv.conf", "etc/hosts", "etc/hostname", "etc/passwd", "etc/group" };
@@ -93,7 +93,7 @@ static void each_user_reaches_their_runtime_folder(void)
 	snprintf(cmd, sizeof cmd, "cd %s && mkdir -p etc run && printf 'root:x:0:0::/root:/bin/sh\\n' > etc/passwd", root);
 	CHECK(!system(cmd));
 	mode_t old = umask(077);
-	struct container_files f = { root, "debian", "mateus", NULL };
+	struct container_files f = { root, "debian", "mateus", NULL, 0 };
 	CHECK(!write_container_files(&f));
 	umask(old);
 	CHECK(has_mode("run/user", 0755));
@@ -114,7 +114,7 @@ static void prepares_display_0_for_x11(void)
 		 "tmp/.X1-lock tmp/.X11-unix/X1", root);
 	CHECK(!system(cmd));
 	mode_t old = umask(077);
-	struct container_files f = { root, "debian", "mateus", NULL };
+	struct container_files f = { root, "debian", "mateus", NULL, 0 };
 	write_container_files(&f);
 	umask(old);
 	CHECK(has_mode("tmp/.X11-unix", 01777));
@@ -136,7 +136,7 @@ static void points_the_xdg_folders_at_androids(void)
 	CHECK(mkdtemp(root) != NULL);
 	snprintf(cmd, sizeof cmd, "mkdir -p %s/home/mateus", root);
 	CHECK(!system(cmd));
-	struct container_files f = { root, "debian", "mateus", NULL };
+	struct container_files f = { root, "debian", "mateus", NULL, 0 };
 	write_user_dirs(&f);
 	CHECK(strstr(read_back("home/mateus/.config/user-dirs.dirs"), "XDG_DOWNLOAD_DIR=\"$HOME/Download\"\n") != NULL);
 	CHECK(strstr(read_back("home/mateus/.config/user-dirs.dirs"), "XDG_VIDEOS_DIR=\"$HOME/Movies\"\n") != NULL);
@@ -146,7 +146,7 @@ static void points_the_xdg_folders_at_androids(void)
 	CHECK_STR(read_back("home/mateus/.config/user-dirs.dirs"), "XDG_DOWNLOAD_DIR=\"$HOME/Mine\"\n");
 	snprintf(cmd, sizeof cmd, "rm -rf %s", root);
 	CHECK(!system(cmd));
-	struct container_files none = { "/nonexistent", "debian", "mateus", NULL };
+	struct container_files none = { "/nonexistent", "debian", "mateus", NULL, 0 };
 	write_user_dirs(&none); /* no home: nothing to do */
 }
 

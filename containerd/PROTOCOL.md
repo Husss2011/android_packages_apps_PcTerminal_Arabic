@@ -259,10 +259,10 @@ not valid; nothing is stored), `io`.
 
 ### `features`
 
-`{"id":30,"cmd":"features","gamepads":true,"kvm":true,"vpn":"follow","screen_reader":false,"kfd":false,"uinput":false,"tun":false}` ->
-`{"id":30,"ok":true,"gamepads":true,"kvm":true,"screen_reader":false,"kfd":false,"uinput":false,"tun":false,"vpn":"follow","kvm_available":true,"kfd_available":false,"gamepad_nodes":2}`
+`{"id":30,"cmd":"features","gamepads":true,"kvm":true,"vpn":"follow","screen_reader":false,"kfd":false,"uinput":false,"tun":false,"antigravity":"debian"}` ->
+`{"id":30,"ok":true,"gamepads":true,"kvm":true,"screen_reader":false,"kfd":false,"uinput":false,"tun":false,"vpn":"follow","antigravity":"debian","kvm_available":true,"kfd_available":false,"gamepad_nodes":2}`
 
-The switches of the caller's containers (README, "Gamepads, KVM and the VPN"): all on by default but `screen_reader`.
+The switches of the caller's containers (README, "Gamepads, KVM and the VPN"): all on by default but `screen_reader` and `antigravity`.
 The device switches go together with each container's classes (`container_devices`): a node is given when both are on. Every member of
 the request is optional: without any, the reply only reads them. `gamepads` shows the host's game controllers
 (`/dev/input/eventN` and `/dev/input/jsN` of the input devices that have a joystick or gamepad button) in every
@@ -275,7 +275,11 @@ it its keys). `kvm_available` is whether the host has
 `/dev/kvm`; `gamepad_nodes` how many controller nodes it has now. `kfd` shows `/dev/kfd` (ROCm on AMD GPUs;
 `kfd_available` says whether the host has it), `uinput` `/dev/uinput` (virtual input devices, which Android gets too) and
 `tun` `/dev/net/tun` (Android's `/dev/tun`; it only works in a network namespace the container makes itself, as podman's
-pasta does), the same way as `kvm`. Errors: `bad_request`, `io`.
+pasta does), the same way as `kvm`.
+`antigravity` (off by default, `null` when off) names the container that serves the
+Google Antigravity app (README, "Antigravity"): `null` or `""` turns it off, a valid container name turns it on for that
+container (stopping the previous container's Antigravity SSH server and starting the new one's loopback SSH server when
+running). Deleting that container clears `antigravity`; renaming it follows the new name. Errors: `bad_request`, `io`.
 
 ### `container_options`
 
@@ -353,6 +357,20 @@ The classes of host devices one container gets (README, "Devices"): `gpu`, `kfd`
 them). All are on by default but `alsa`. They are kept in the container's `config.json` under `devices`, and `list`
 and every reply with a container carry `"devices":{"gpu":true,...}`. A running container gets or loses the nodes at
 once; `gpu` changes at the next start. Errors: `not_found`, `bad_request`, `io`.
+
+### `antigravity`
+
+`{"id":34,"cmd":"antigravity","ssh_key":"ssh-ed25519 AAAA...","ssh_port":2222,"dns":["192.168.1.1"]}` ->
+`{"id":34,"ok":true,"name":"debian","state":"running"}`
+
+Starts the container selected by `features.antigravity` (if stopped) and ensures its loopback SSH bridge (`sshd` or
+`dropbear` on `127.0.0.1`, installing OpenSSH on demand when absent and the distribution has a package table in
+`basepkgs.c`) is running with the `droid` alias and `/mnt/shared` storage. `ssh_key` (optional) is a single-line OpenSSH
+public key (`ssh-`, `ecdsa-`, or `sk-`); `ssh_port` (optional, default `2222`, range `1024` to `65535`) is the loopback
+port. Both are saved in `/data/linux/<userId>/antigravity.json` (root's, `0600`) and written into the container's
+`/var/lib/pc-containerd/antigravity/{sshd_config,authorized_keys}`; changing `ssh_port` while the container is running
+restarts the Antigravity SSH server on the new port. `dns`, `vpn_net_id` and `vpn_dns` (optional) work as in `start`.
+Errors: `not_found` (no Antigravity container configured or missing), `bad_request`, `start_failed`, `io`.
 
 ### `export`
 

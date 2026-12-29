@@ -5,12 +5,20 @@
 #pragma once
 #include <stddef.h>
 
+#define ANTIGRAVITY_USER "droid"
+
 /* /etc/passwd with one entry for name at uid 1000, replacing any other user that had uid 1000. malloc'd. */
 char *build_passwd(const char *old, const char *name, const char *shell);
 /* /etc/group with name's group at gid 1000 and name in sudo and wheel when they exist. malloc'd. */
 char *build_group(const char *old, const char *name);
 /* /etc/shadow with a locked password for name (sudo is passwordless); drops replaced (may be NULL). */
 char *build_shadow(const char *old, const char *name, const char *replaced);
+/* Antigravity SSH connects as "droid" (uid/gid 1000, /home/droid): alias entry when user is not already droid. */
+char *build_antigravity_passwd(const char *old, const char *user, const char *shell);
+/* Adds "droid" to sudo and wheel when user is not already droid. */
+char *build_antigravity_group(const char *old, const char *user);
+/* Unlocked-for-pubkey shadow entry ("*" rather than "!") for "droid", so OpenSSH accepts key auth. */
+char *build_antigravity_shadow(const char *old);
 int find_user_with_uid(const char *passwd, unsigned uid, char *name, size_t cap);
 int find_login_shell(const char *passwd, const char *name, char *shell, size_t cap);
 void build_hosts(const char *hostname, char *out, size_t cap);

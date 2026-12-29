@@ -14,6 +14,7 @@ struct base_profile {
 	 * the upgrade itself, no questions asked. */
 	const char *count_updates;
 	const char *upgrade;
+	const char *ssh;      /* OpenSSH server package, installed only on demand for Antigravity */
 };
 
 #define STRINGIFY(x) #x
@@ -65,6 +66,7 @@ static const struct base_profile APT = {
 	"xdg-desktop-portal dconf-gsettings-backend gnome-keyring libsecret-1-0 cups-daemon cups-client dbus-user-session",
 	"apt-get -s -o Debug::NoLocking=1 dist-upgrade 2>/dev/null | grep -c '^Inst '",
 	"apt-get -y -o Dpkg::Options::=--force-confold dist-upgrade",
+	"openssh-server",
 };
 
 static const struct base_profile DNF = {
@@ -77,6 +79,7 @@ static const struct base_profile DNF = {
 	"xdg-desktop-portal dconf gnome-keyring libsecret cups",
 	"dnf -q -C list --upgrades 2>/dev/null | grep -cE '^[^ ]+\\.[^ ]+ +[^ ]+ +[^ ]+$'",
 	"dnf -y upgrade",
+	"openssh-server",
 };
 
 /*
@@ -95,6 +98,7 @@ static const struct base_profile PACMAN = {
 	/* pacman -Sy alone would be a partial upgrade: checkupdates (pacman-contrib) syncs a copy of the databases. */
 	"if command -v checkupdates >/dev/null; then checkupdates | grep -c .; else echo -1; fi",
 	"pacman -Syu --noconfirm",
+	"openssh",
 };
 
 static const struct base_profile APK = {
@@ -107,6 +111,7 @@ static const struct base_profile APK = {
 	"libva-intel-driver libva-utils xdg-desktop-portal dconf gnome-keyring libsecret cups",
 	"apk version -l '<' 2>/dev/null | tail -n +2 | grep -c .",
 	"apk upgrade",
+	"openssh-server",
 };
 
 static const struct base_profile ZYPPER = {
@@ -119,6 +124,7 @@ static const struct base_profile ZYPPER = {
 	"intel-vaapi-driver libva-utils xdg-desktop-portal dconf gnome-keyring libsecret-1-0 cups",
 	"zypper -nq list-updates 2>/dev/null | grep -c '^v '",
 	"zypper -n update",
+	"openssh-server",
 };
 
 /* Void is not checked against its repository: the sound packages are the ones its handbook names. */
@@ -131,6 +137,7 @@ static const struct base_profile XBPS = {
 	"mesa-vaapi intel-media-driver libva-intel-driver libva-utils xdg-desktop-portal dconf gnome-keyring libsecret cups",
 	"xbps-install -un 2>/dev/null | grep -c .",
 	"xbps-install -yu xbps && xbps-install -yu",
+	"openssh",
 };
 
 /* ---- the distributions ---------------------------------------------------------------------- */
@@ -262,5 +269,25 @@ int build_user_updates_script(int is_upgrade, char *out, size_t cap)
 			 "printf '{\"checked\":%%s,\"flatpaks\":%%s,\"failed\":%%s}\\n' \"$(date +%%s)\" \"$u\" $f "
 			 "> $d/flatpak.json.new && mv $d/flatpak.json.new $d/flatpak.json\n",
 			 is_upgrade ? "flatpak update -y --user --noninteractive >/dev/null 2>&1 || f=1\n" : "");
+	return n < 0 || (size_t)n >= cap ? -1 : 0;
+}
+
+int build_ssh_install_script(const struct base_profile *p, char *out, size_t cap)
+{
+	if (!p || !p->ssh || !*p->ssh)
+		return -1;
+	int n = snprintf(out, cap,
+			 "mkdir -p /var/log /run\n"
+			 "(\n"
+			 "  fail() { exit $1; }\n"
+			 "  exec >/var/log/pc-antigravity-ssh.log 2>&1\n"
+			 "  set -x\n"
+			 "  export HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
+			 "  exec 9>/run/pc-base-packages.lock\n"
+			 "  command -v flock >/dev/null 2>&1 && flock 9\n"
+			 "  %s\n"
+			 "  %s && %s %s\n"
+			 ")\n",
+			 p->prepare, p->refresh, p->install, p->ssh);
 	return n < 0 || (size_t)n >= cap ? -1 : 0;
 }

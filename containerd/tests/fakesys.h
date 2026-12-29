@@ -23,7 +23,7 @@ static struct {
 	int fail_exec;
 	char last_chown_name[256];
 	unsigned last_chown_uid, last_chown_gid;
-	char exec_log[16][512]; /* every exec's argv, joined by spaces */
+	char exec_log[16][2048]; /* every exec's argv, joined by spaces */
 	unsigned last_gid;
 	int last_init_pid;
 	int media_attached, media_detached;
@@ -90,7 +90,7 @@ static inline int fake_exec_in(const struct sys_env *env, const struct exec_spec
 	char *line = fake.exec_log[fake.execs++ % 16];
 	line[0] = 0;
 	for (char *const *a = spec->argv; *a; a++)
-		snprintf(line + strlen(line), 512 - strlen(line), "%s%s", a == spec->argv ? "" : " ", *a);
+		snprintf(line + strlen(line), sizeof fake.exec_log[0] - strlen(line), "%s%s", a == spec->argv ? "" : " ", *a);
 	if (fake.fail_exec) {
 		snprintf(error, cap, "No such file or directory");
 		return -1;

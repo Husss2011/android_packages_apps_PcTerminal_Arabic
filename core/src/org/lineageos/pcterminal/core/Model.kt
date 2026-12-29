@@ -132,9 +132,11 @@ data class Features(
     val isUinput: Boolean = false,
     val isTun: Boolean = false,
     val isKfdAvailable: Boolean = false,
+    /** Container serving Google Antigravity on 127.0.0.1:2222, or null when off. */
+    val antigravity: String? = null,
 )
 
-/** A change of the switches: only the members that are not null are sent. */
+/** A change of the switches: only the members that are not null are sent; empty [antigravity] turns it off. */
 data class FeaturesUpdate(
     val isGamepads: Boolean? = null,
     val isKvm: Boolean? = null,
@@ -143,6 +145,7 @@ data class FeaturesUpdate(
     val isKfd: Boolean? = null,
     val isUinput: Boolean? = null,
     val isTun: Boolean? = null,
+    val antigravity: String? = null,
 )
 
 /** A shell on a pty: its pid inside the container and the pty master. */

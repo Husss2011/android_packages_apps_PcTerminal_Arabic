@@ -38,6 +38,7 @@ struct start_spec {
 	const char *resolv_conf; /* text for /etc/resolv.conf, or NULL to leave it */
 	int is_own_home;         /* the home is the container's own: no Android folder names in it, /etc/skel as its start */
 	int is_systemd;          /* the container's systemd becomes its init (README, "systemd") */
+	int is_antigravity;      /* also set up the "droid" alias and /home/droid link for Google Antigravity */
 };
 
 /* A running container the daemon acts on: its external volumes are brought up to date (README, "External

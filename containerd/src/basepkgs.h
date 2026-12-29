@@ -42,3 +42,7 @@ int build_base_script(const struct base_profile *p, int is_waited, char *out, si
 int build_updates_script(const struct base_profile *p, int is_upgrade, char *out, size_t cap);
 /* The user's script for its own Flatpak installation. */
 int build_user_updates_script(int is_upgrade, char *out, size_t cap);
+
+/* Shell step that installs the distribution's OpenSSH server package under /run/pc-base-packages.lock (flock 9),
+ * logging to /var/log/pc-antigravity-ssh.log; -1 when p has no SSH package or the script does not fit. */
+int build_ssh_install_script(const struct base_profile *p, char *out, size_t cap);

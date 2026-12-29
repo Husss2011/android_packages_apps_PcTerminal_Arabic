@@ -125,6 +125,35 @@ char *build_shadow(const char *old, const char *name, const char *replaced)
 	return rebuild(old, &f, extra);
 }
 
+char *build_antigravity_passwd(const char *old, const char *user, const char *shell)
+{
+	if (!strcmp(user, ANTIGRAVITY_USER))
+		return strdup(old);
+	char extra[512];
+	struct line_filter f = { ANTIGRAVITY_USER, NULL, -1, { NULL, NULL } };
+	snprintf(extra, sizeof extra, "%s:x:%u:%u:%s:/home/%s:%s\n", ANTIGRAVITY_USER, CONTAINER_USER_ID, CONTAINER_USER_ID,
+		 ANTIGRAVITY_USER, ANTIGRAVITY_USER, shell);
+	return rebuild(old, &f, extra);
+}
+
+char *build_antigravity_group(const char *old, const char *user)
+{
+	if (!strcmp(user, ANTIGRAVITY_USER))
+		return strdup(old);
+	struct line_filter f = { ANTIGRAVITY_USER, NULL, -1, { "sudo", "wheel" } };
+	return rebuild(old, &f, "");
+}
+
+/* OpenSSH rejects public-key login when /etc/shadow starts with '!' (locked), whereas '*' disables password
+ * login while permitting key authentication. */
+char *build_antigravity_shadow(const char *old)
+{
+	char extra[128];
+	struct line_filter f = { ANTIGRAVITY_USER, NULL, -1, { NULL, NULL } };
+	snprintf(extra, sizeof extra, "%s:*:19000:0:99999:7:::\n", ANTIGRAVITY_USER);
+	return rebuild(old, &f, extra);
+}
+
 /* The passwd line whose field at index equals value. */
 static int find_line(const char *passwd, int index, const char *value, int out_index, char *out, size_t cap)
 {

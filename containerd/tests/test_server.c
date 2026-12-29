@@ -4,11 +4,13 @@
 #include <signal.h>
 #include <unistd.h>
 
+#include "antigravity.h"
 #include "check.h"
 #include "fakesys.h"
 #include "json.h"
 #include "server.h"
 #include "tarmaker.h"
+#include "util.h"
 
 #define USER10 1001000u /* the system app of user 10 */
 #define USER11 1101000u
@@ -274,6 +276,72 @@ static void reports_stats(void)
 	CHECK(strstr(reply, "{\"id\":42,\"ok\":true,\"state\":\"stopped\",\"memory_bytes\":null,\"cpu_usec\":null,\"pids\":null,\"disk_bytes\":"));
 }
 
+static void antigravity_command_manages_auth_and_restarts_ssh(void)
+{
+	struct antigravity_auth auth;
+	/* Not configured -> not_found. */
+	CHECK(strstr(ask(USER10, "{\"id\":43,\"cmd\":\"antigravity\"}"), "\"error\":\"not_found\""));
+
+	/* Points at a nonexistent container -> not_found. */
+	CHECK(strstr(ask(USER10, "{\"id\":44,\"cmd\":\"features\",\"antigravity\":\"missing\"}"), "\"ok\":true"));
+	CHECK(strstr(ask(USER10, "{\"id\":44,\"cmd\":\"antigravity\"}"), "\"error\":\"not_found\""));
+
+	/* Configure "debian" and stop it first. */
+	ask(USER10, "{\"id\":45,\"cmd\":\"stop\",\"name\":\"debian\"}");
+	CHECK(strstr(ask(USER10, "{\"id\":45,\"cmd\":\"features\",\"antigravity\":\"debian\"}"), "\"antigravity\":\"debian\""));
+
+	/* Invalid key or port -> bad_request. */
+	CHECK(strstr(ask(USER10, "{\"id\":46,\"cmd\":\"antigravity\",\"ssh_key\":\"not-a-key\"}"), "\"error\":\"bad_request\""));
+	CHECK(strstr(ask(USER10, "{\"id\":46,\"cmd\":\"antigravity\",\"ssh_key\":123}"), "\"error\":\"bad_request\""));
+	CHECK(strstr(ask(USER10, "{\"id\":46,\"cmd\":\"antigravity\",\"ssh_key\":\"ssh-ed25519 AAA\\nssh-ed25519 BBB\"}"),
+		     "\"error\":\"bad_request\""));
+	CHECK(strstr(ask(USER10, "{\"id\":47,\"cmd\":\"antigravity\",\"ssh_port\":22}"), "\"error\":\"bad_request\""));
+	CHECK(strstr(ask(USER10, "{\"id\":47,\"cmd\":\"antigravity\",\"ssh_port\":65536}"), "\"error\":\"bad_request\""));
+	CHECK(strstr(ask(USER10, "{\"id\":47,\"cmd\":\"antigravity\",\"ssh_port\":\"2222\"}"), "\"error\":\"bad_request\""));
+
+	/* Valid key + port: saves antigravity.json and starts the container. */
+	add_program("sh");
+	int starts_before = fake.starts;
+	const char *reply = ask(USER10, "{\"id\":48,\"cmd\":\"antigravity\","
+					"\"ssh_key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest antigravity@android\","
+					"\"ssh_port\":2225,\"dns\":[\"192.168.1.1\"]}");
+	CHECK_STR(reply, "{\"id\":48,\"ok\":true,\"name\":\"debian\",\"state\":\"running\"}\n");
+	CHECK(fake.starts == starts_before + 1);
+	CHECK_STR(fake.last_resolv, "nameserver 192.168.1.1\n");
+	read_antigravity_auth(&fake_env, 10, &auth);
+	CHECK(auth.ssh_port == 2225);
+	CHECK_STR(auth.ssh_key, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest antigravity@android\n");
+	char conf[2048];
+	CHECK(!read_text_file(fake_path("linux/10/debian/rootfs/" ANTIGRAVITY_SSHD_CONF), conf, sizeof conf));
+	CHECK(strstr(conf, "Port 2225\n") != NULL);
+
+	/* While running, changing only the key keeps sshd running; changing the port stops sshd and restarts session. */
+	fake_add_process(fake_path("cgroup/pc-containers/u10-debian"), 7001, "/usr/bin/dbus-daemon");
+	fake_add_process(fake_path("cgroup/pc-containers/u10-debian"), 7002, "/usr/bin/pipewire");
+	fake_add_process(fake_path("cgroup/pc-containers/u10-debian"), 7003, "pc-base-packages");
+	fake_add_process(fake_path("cgroup/pc-containers/u10-debian"), 7010, "/usr/sbin/sshd");
+	fake.execs = 0;
+	reply = ask(USER10, "{\"id\":49,\"cmd\":\"antigravity\",\"ssh_key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIRotated\"}");
+	CHECK_STR(reply, "{\"id\":49,\"ok\":true,\"name\":\"debian\",\"state\":\"running\"}\n");
+	CHECK(fake.execs == 0);
+	CHECK(!read_text_file(fake_path("linux/10/debian/rootfs/" ANTIGRAVITY_AUTH_KEYS), conf, sizeof conf));
+	CHECK_STR(conf, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIRotated\n");
+
+	fake.execs = 0;
+	reply = ask(USER10, "{\"id\":49,\"cmd\":\"antigravity\",\"ssh_port\":2230}");
+	CHECK_STR(reply, "{\"id\":49,\"ok\":true,\"name\":\"debian\",\"state\":\"running\"}\n");
+	CHECK(fake.execs == 1);
+	CHECK(strstr(fake.exec_log[0], "/run/pc-antigravity-sshd.pid") != NULL);
+	read_antigravity_auth(&fake_env, 10, &auth);
+	CHECK(auth.ssh_port == 2230);
+	CHECK(!read_text_file(fake_path("linux/10/debian/rootfs/" ANTIGRAVITY_SSHD_CONF), conf, sizeof conf));
+	CHECK(strstr(conf, "Port 2230\n") != NULL);
+
+	/* Restore clean state for subsequent tests. */
+	ask(USER10, "{\"id\":49,\"cmd\":\"features\",\"antigravity\":null}");
+	ask(USER10, "{\"id\":49,\"cmd\":\"stop\",\"name\":\"debian\"}");
+}
+
 static void renames_and_deletes(void)
 {
 	ask(USER10, "{\"id\":50,\"cmd\":\"start\",\"name\":\"debian\"}");
@@ -313,6 +381,7 @@ int main(void)
 	RUN(resizes_the_pty_it_is_given);
 	RUN(lists_apps_and_opens_icons);
 	RUN(reports_stats);
+	RUN(antigravity_command_manages_auth_and_restarts_ssh);
 	RUN(renames_and_deletes);
 	RUN(answers_bad_lines);
 	fake_cleanup();

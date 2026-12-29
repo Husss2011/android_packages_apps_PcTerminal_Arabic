@@ -17,6 +17,7 @@
 
 #include "accounts.h"
 #include "appwatch.h"
+#include "antigravity.h"
 #include "audio.h"
 #include "autostart.h"
 #include "backup.h"
@@ -325,8 +326,11 @@ static const char *start_container(struct request *q, const struct container *c,
 	struct mount_step plan[MOUNT_STEPS_MAX];
 	char own_home[PATH_MAX];
 	const struct sys_env *env = q->s->env;
+	struct pc_features features;
+	read_user_features(env, q->user, &features);
+	int is_antigravity = is_antigravity_container(&features, c->name);
 	struct plan_input in = { env->dev, env->media_root, env->wayland_root, q->user, c->user, env->x11_bundle, env->external_root != NULL,
-				 env->system_fonts, env->product_fonts, NULL, !c->devices.is_on[DEVICE_GPU] };
+				 env->system_fonts, env->product_fonts, NULL, !c->devices.is_on[DEVICE_GPU], is_antigravity };
 	if (c->own_home) {
 		prepare_own_home(q, c);
 		build_own_home_path(env->media_root, q->user, c->name, own_home, sizeof own_home);
@@ -343,7 +347,7 @@ static const char *start_container(struct request *q, const struct container *c,
 	prepare_wayland_dir(q->s, q->user);
 	open_container_dirs(&q->st, q->user, c->name); /* containers made before the folders were 0711 */
 	struct start_spec spec = { c->name, rootfs, cgroup_dir, c->user, c->id_base, read_storage_uid(q), plan, count, resolv, c->own_home,
-				   c->use_systemd };
+				   c->use_systemd, is_antigravity };
 	if (count < 0 || q->s->ops->start_init(env, &spec, &pid)) {
 		remove_group_tree(cgroup_dir);
 		return "start_failed";
@@ -354,8 +358,6 @@ static const char *start_container(struct request *q, const struct container *c,
 		clear_update_state(&fresh);
 		close(fresh.root_fd);
 	}
-	struct pc_features features;
-	read_user_features(env, q->user, &features);
 	sync_host_devices(env, q->s->ops, pid, c->id_base, &features, &c->devices);
 	return NULL;
 }
@@ -670,6 +672,19 @@ static const char *handle_stop(struct request *q)
 	return NULL;
 }
 
+/* Keeps features.json in sync when the container chosen for Antigravity is renamed or deleted. */
+static void update_antigravity_name(const struct request *q, const char *old_name, const char *new_name)
+{
+	struct pc_features f;
+	char path[PATH_MAX];
+	build_features_path(q->s->env, q->user, path, sizeof path);
+	read_features(path, &f);
+	if (!is_antigravity_container(&f, old_name))
+		return;
+	snprintf(f.antigravity, sizeof f.antigravity, "%s", new_name ? new_name : "");
+	save_features(path, &f);
+}
+
 static const char *handle_delete(struct request *q)
 {
 	struct container c;
@@ -680,6 +695,7 @@ static const char *handle_delete(struct request *q)
 	if (remove_container(&q->st, q->user, c.name))
 		return "io";
 	remove_audio_fifos(q->s->env->wayland_root, q->user, c.name);
+	update_antigravity_name(q, c.name, NULL);
 	send_ok(q);
 	return NULL;
 }
@@ -726,6 +742,7 @@ static const char *handle_rename(struct request *q)
 	if (c.own_home)
 		rename_own_home_folder(q, c.name, new_name);
 	remove_audio_fifos(q->s->env->wayland_root, q->user, c.name); /* the next start makes the new name's */
+	update_antigravity_name(q, c.name, new_name);
 	if (find_container(&q->st, q->user, new_name, &renamed))
 		return "io";
 	send_container(q, &renamed);
@@ -932,7 +949,7 @@ static int build_session_target(struct request *q, const struct container *c, st
 	int root = open_rootfs(q, c);
 	build_exec_cgroup_path(q, c, cgroup_dir, sizeof cgroup_dir);
 	*t = (struct session_target){ q->s->env, q->s->ops, root, cgroup_dir, find_running_init(q, c->name), c->id_base, x.env.vars, x.home,
-				      c->name, &x.settings, c->distro, c->use_systemd };
+				      c->name, &x.settings, c->distro, c->use_systemd, c->user };
 	return root >= 0 && t->init_pid > 0 && !build_exec_env(&x.env, &in, NULL, NULL, 0);
 }
 
@@ -2111,6 +2128,7 @@ static void write_features(struct jw *w, const struct sys_env *env, const struct
 	jw_key_bool(w, "uinput", f->uinput);
 	jw_key_bool(w, "tun", f->tun);
 	jw_key_string(w, "vpn", f->vpn_follow ? "follow" : "bypass");
+	jw_key_string_or_null(w, "antigravity", *f->antigravity ? f->antigravity : NULL);
 	jw_key_bool(w, "kvm_available", has_host_kvm(env));
 	jw_key_bool(w, "kfd_available", has_host_kfd(env));
 	jw_key_int(w, "gamepad_nodes", list_gamepad_nodes(env, &pads));
@@ -2130,7 +2148,7 @@ static void sync_running_devices(const struct request *q, const struct pc_featur
 
 static int has_feature_members(const struct json *j)
 {
-	static const char *const KEYS[] = { "gamepads", "kvm", "vpn", "screen_reader", "kfd", "uinput", "tun" };
+	static const char *const KEYS[] = { "gamepads", "kvm", "vpn", "screen_reader", "kfd", "uinput", "tun", "antigravity" };
 	for (size_t i = 0; i < sizeof KEYS / sizeof *KEYS; i++)
 		if (json_find(j, KEYS[i]))
 			return 1;
@@ -2140,12 +2158,14 @@ static int has_feature_members(const struct json *j)
 static const char *handle_features(struct request *q)
 {
 	struct pc_features f;
-	char path[PATH_MAX];
+	char path[PATH_MAX], prev_antigravity[sizeof f.antigravity];
 	build_features_path(q->s->env, q->user, path, sizeof path);
 	read_features(path, &f);
+	snprintf(prev_antigravity, sizeof prev_antigravity, "%s", f.antigravity);
 	if (has_feature_members(q->j)) {
 		if (merge_features(&f, q->j))
-			return fail(q, "bad_request", "gamepads, kvm, screen_reader, kfd, uinput and tun are true or false, vpn is follow or bypass");
+			return fail(q, "bad_request", "gamepads, kvm, screen_reader, kfd, uinput and tun are true or false, vpn is follow or bypass, "
+						      "antigravity is a container name or null");
 		snprintf(path, sizeof path, "%s/%u", q->s->env->data_root, q->user);
 		if (make_dirs(path, 0711))
 			return "io";
@@ -2155,6 +2175,19 @@ static const char *handle_features(struct request *q)
 		sync_running_devices(q, &f);
 		if (json_find(q->j, "vpn"))
 			apply_network_policy(q->s->env, q->s->ops, q->user, &f, -1);
+		if (json_find(q->j, "antigravity") && strcmp(prev_antigravity, f.antigravity)) {
+			struct container c;
+			struct session_target t;
+			if (*prev_antigravity && !find_container(&q->st, q->user, prev_antigravity, &c) &&
+			    find_running_init(q, c.name) > 0 && !q->s->env->is_rootless) {
+				if (build_session_target(q, &c, &t))
+					stop_antigravity_ssh(&t);
+				if (t.root_fd >= 0)
+					close(t.root_fd);
+			}
+			if (*f.antigravity && !find_container(&q->st, q->user, f.antigravity, &c) && find_running_init(q, c.name) > 0)
+				start_user_session(q, &c, 0);
+		}
 	}
 	struct jw w;
 	begin_reply(q, &w);
@@ -2443,6 +2476,72 @@ static const char *handle_watch_apps(struct request *q)
 	return NULL;
 }
 
+static const char *handle_antigravity(struct request *q)
+{
+	struct pc_features f;
+	struct container c;
+	struct antigravity_auth prev, next;
+	char dir[PATH_MAX], text[512];
+	const char *resolv = NULL, *error = NULL;
+	int auth_changed = 0, port_changed = 0;
+
+	read_user_features(q->s->env, q->user, &f);
+	if (!*f.antigravity || find_container(&q->st, q->user, f.antigravity, &c))
+		return "not_found";
+
+	read_antigravity_auth(q->s->env, q->user, &prev);
+	next = prev;
+
+	const struct json *key_m = json_find(q->j, "ssh_key");
+	if (key_m) {
+		if (key_m->type != JSON_STRING || validate_antigravity_pubkey(key_m->str, next.ssh_key, sizeof next.ssh_key))
+			return fail(q, "bad_request", "ssh_key is not a valid OpenSSH public key");
+		auth_changed = 1;
+	}
+	if (json_find(q->j, "ssh_port")) {
+		long long port = 0;
+		if (json_int(q->j, "ssh_port", &port) || !is_valid_antigravity_port(port))
+			return fail(q, "bad_request", "ssh_port must be from 1024 to 65535");
+		if ((int)port != prev.ssh_port)
+			port_changed = 1;
+		next.ssh_port = (int)port;
+		auth_changed = 1;
+	}
+
+	error = build_resolv(q, text, sizeof text, &resolv);
+	if (error)
+		return error;
+
+	if (auth_changed) {
+		snprintf(dir, sizeof dir, "%s/%u", q->s->env->data_root, q->user);
+		if (make_dirs(dir, 0711) || save_antigravity_auth(q->s->env, q->user, &next))
+			return "io";
+	}
+
+	int is_new = find_running_init(q, c.name) < 0;
+	if (is_new) {
+		error = start_container(q, &c, resolv);
+		if (error)
+			return error;
+	} else {
+		refresh_resolv(q, &c, resolv);
+		if (port_changed && !q->s->env->is_rootless) {
+			struct session_target t;
+			if (build_session_target(q, &c, &t))
+				stop_antigravity_ssh(&t);
+			if (t.root_fd >= 0)
+				close(t.root_fd);
+		}
+	}
+	start_user_session(q, &c, is_new);
+	struct jw w;
+	begin_reply(q, &w);
+	jw_key_string(&w, "name", c.name);
+	jw_key_string(&w, "state", "running");
+	send_reply(q, &w, -1);
+	return NULL;
+}
+
 /* ---- dispatch --------------------------------------------------------------------------- */
 
 static const struct {
@@ -2453,7 +2552,8 @@ static const struct {
 	{ "provision", handle_provision }, { "stop", handle_stop },       { "delete", handle_delete }, { "rename", handle_rename }, { "exec", handle_exec },
 	{ "resize", handle_resize },   { "apps", handle_apps },	    { "icon", handle_icon },	 { "stats", handle_stats },
 	{ "android_shell", handle_android_shell }, { "launch_status", handle_launch_status },
-	{ "container_options", handle_container_options }, { "updates", handle_updates }, { "upgrade", handle_upgrade }, { "container_devices", handle_container_devices }, { "settings", handle_settings }, { "features", handle_features }, { "network", handle_network },
+	{ "container_options", handle_container_options }, { "updates", handle_updates }, { "upgrade", handle_upgrade }, { "container_devices", handle_container_devices }, { "settings", handle_settings }, { "features", handle_features },
+	{ "antigravity", handle_antigravity }, { "network", handle_network },
 	{ "export", handle_export }, { "import", handle_import }, { "kill", handle_kill }, { "base_logs", handle_base_logs },
 	{ "usb_list", handle_usb_list },	   { "usb_share", handle_usb_share },	  { "usb_unshare", handle_usb_unshare },
 	{ "disk_list", handle_disk_list },     { "disk_share", handle_disk_share },	  { "disk_unshare", handle_disk_unshare },

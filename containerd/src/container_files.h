@@ -13,6 +13,7 @@ struct container_files {
 	const char *name;   /* host name */
 	const char *user;
 	const char *resolv; /* text, or NULL to leave resolv.conf as it is */
+	int is_antigravity; /* also expose the "droid" account alias and /home/droid link for Google Antigravity */
 };
 
 /* -1 when the account files could not be written; the rest is best effort. */

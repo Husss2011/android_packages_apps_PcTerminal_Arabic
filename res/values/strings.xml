@@ -172,4 +172,8 @@
         <item quantity="one">%1$d Flatpak app</item>
         <item quantity="other">%1$d Flatpak apps</item>
     </plurals>
+    <string name="setting_antigravity_title">Google Antigravity</string>
+    <string name="setting_antigravity_hint">Choose the container Google Antigravity uses.</string>
+    <string name="setting_antigravity_off">Off</string>
+    <string name="setting_antigravity_no_containers">Install a distribution to use it with Antigravity.</string>
 </resources>

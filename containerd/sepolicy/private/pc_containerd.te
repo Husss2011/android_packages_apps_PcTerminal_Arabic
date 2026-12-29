@@ -26,8 +26,13 @@ allow pc_containerd { usb_device block_device vold_device }:dir { search getattr
 allow pc_containerd usb_device:chr_file getattr;
 allow pc_containerd { block_device vold_device }:blk_file getattr;
 allow pc_containerd self:netlink_kobject_uevent_socket { create bind read setopt getopt };
-allow pc_containerd pc_linux_data_file:dir { search getattr add_name write };
-allow pc_containerd pc_linux_data_file:file { create open write getattr setattr read };
+allow pc_containerd pc_linux_data_file:dir create_dir_perms;
+allow pc_containerd pc_linux_data_file:file create_file_perms;
+allow pc_containerd pc_linux_data_file:lnk_file create_lnk_file_perms;
+
+# Loopback SSH server (sshd / dropbear) for Google Antigravity.
+net_domain(pc_containerd)
+allow pc_containerd port:tcp_socket name_bind;
 
 # /data/misc/pc-wayland/<user> (server.c, prepare_wayland_dir): the daemon makes the folder, gives it to the user's
 # system uid (chown, so fowner for the chmod after it) and bind-mounts it at /run/pc-wayland of the container.

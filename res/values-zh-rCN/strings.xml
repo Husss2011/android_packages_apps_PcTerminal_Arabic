@@ -170,4 +170,8 @@
     <plurals name="linux_updates_flatpaks">
         <item quantity="other">%1$d 个 Flatpak 应用</item>
     </plurals>
+    <string name="setting_antigravity_title">Google Antigravity</string>
+    <string name="setting_antigravity_hint">选择 Google Antigravity 使用的容器。</string>
+    <string name="setting_antigravity_off">关闭</string>
+    <string name="setting_antigravity_no_containers">请先安装一个发行版以配合 Antigravity 使用。</string>
 </resources>

@@ -102,4 +102,44 @@ class ContainerClientTest {
         ContainerClient(transport).resize("PTY", 50, 132)
         assertEquals("""{"id":1,"cmd":"resize","rows":50,"cols":132}""" + "\n" to "PTY", transport.sent.single())
     }
+
+    @Test
+    fun readsAndUpdatesAntigravityFeature() {
+        val transport = ScriptedTransport(
+            reply("""{"id":1,"ok":true,"gamepads":true,"kvm":true,"screen_reader":false,"vpn":"follow","antigravity":"debian","kvm_available":true,"gamepad_nodes":0}"""),
+            reply("""{"id":2,"ok":true,"gamepads":true,"kvm":true,"screen_reader":false,"vpn":"follow","antigravity":null,"kvm_available":true,"gamepad_nodes":0}"""),
+        )
+        val client = ContainerClient(transport)
+        val enabled = (client.features(FeaturesUpdate(antigravity = "debian")) as DaemonResult.Ok).value
+        assertEquals("""{"id":1,"cmd":"features","antigravity":"debian"}""" + "\n", transport.sent[0].first)
+        assertEquals("debian", enabled.antigravity)
+
+        val disabled = (client.features(FeaturesUpdate(antigravity = "")) as DaemonResult.Ok).value
+        assertEquals("""{"id":2,"cmd":"features","antigravity":null}""" + "\n", transport.sent[1].first)
+        assertNull(disabled.antigravity)
+    }
+
+    @Test
+    fun startsAntigravityWithOptionalSshKeyAndPort() {
+        val transport = ScriptedTransport(
+            reply("""{"id":1,"ok":true,"name":"debian"}"""),
+            reply("""{"id":2,"ok":true,"name":"debian"}"""),
+        )
+        val client = ContainerClient(transport)
+        val withConfig = client.startAntigravity(
+            listOf("1.1.1.1"),
+            VpnNetwork.NONE,
+            sshKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest",
+            sshPort = 2223,
+        )
+        assertEquals(
+            """{"id":1,"cmd":"antigravity","ssh_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest","ssh_port":2223,"dns":["1.1.1.1"],"vpn_net_id":0,"vpn_dns":[]}""" + "\n",
+            transport.sent[0].first,
+        )
+        assertEquals(DaemonResult.Ok("debian"), withConfig)
+
+        val defaultConfig = client.startAntigravity(emptyList())
+        assertEquals("""{"id":2,"cmd":"antigravity"}""" + "\n", transport.sent[1].first)
+        assertEquals(DaemonResult.Ok("debian"), defaultConfig)
+    }
 }

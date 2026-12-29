@@ -2,11 +2,14 @@ package org.lineageos.pcterminal.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import org.lineageos.pcterminal.R
 import org.lineageos.pcterminal.TerminalUi
 import org.lineageos.pcterminal.TerminalViewModel
+import org.lineageos.pcterminal.core.FeaturesUpdate
 
 /** The app's own settings (README, "The app"). */
 @Composable
@@ -56,5 +60,52 @@ fun SettingsPage(ui: TerminalUi, viewModel: TerminalViewModel) {
                 }
             }
         }
+        item { AntigravityCard(ui, viewModel) }
+    }
+}
+
+@Composable
+private fun AntigravityCard(ui: TerminalUi, viewModel: TerminalViewModel) {
+    val selected = ui.features?.antigravity
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.setting_antigravity_title), style = MaterialTheme.typography.titleMedium)
+            Text(
+                stringResource(R.string.setting_antigravity_hint),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (ui.containers.isEmpty()) {
+                Text(
+                    stringResource(R.string.setting_antigravity_no_containers),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChoiceButton(
+                        label = stringResource(R.string.setting_antigravity_off),
+                        isSelected = selected == null,
+                        onClick = { viewModel.setFeatures(FeaturesUpdate(antigravity = "")) },
+                    )
+                    ui.containers.forEach { container ->
+                        ChoiceButton(
+                            label = container.name,
+                            isSelected = selected == container.name,
+                            onClick = { viewModel.setFeatures(FeaturesUpdate(antigravity = container.name)) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChoiceButton(label: String, isSelected: Boolean, onClick: () -> Unit) {
+    if (isSelected) {
+        Button(onClick = onClick) { Text(label) }
+    } else {
+        OutlinedButton(onClick = onClick) { Text(label) }
     }
 }

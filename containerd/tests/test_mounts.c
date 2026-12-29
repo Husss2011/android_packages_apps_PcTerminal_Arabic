@@ -55,7 +55,16 @@ static void no_bundle_no_mount(void)
 {
 	struct plan_input in = { "/dev", "/data/media", "/data/misc/pc-wayland", 10, "mateus", NULL, 0, NULL, NULL, NULL, 0 };
 	count = build_mount_plan(&in, steps, MOUNT_STEPS_MAX);
-	CHECK(count > 0 && find_step("/run/pc-x11") < 0);
+	CHECK(count > 0 && find_step("/run/pc-x11") < 0 && find_step("/mnt/shared") < 0);
+}
+
+static void antigravity_mounts_shared_storage(void)
+{
+	struct plan_input in = { "/dev", "/data/media", "/data/misc/pc-wayland", 10, "mateus", NULL, 0, NULL, NULL, NULL, 0, 1 };
+	count = build_mount_plan(&in, steps, MOUNT_STEPS_MAX);
+	int shared = find_step("/mnt/shared");
+	CHECK(shared >= 0 && steps[shared].kind == MOUNT_STORAGE && steps[shared].is_optional &&
+	      !strcmp(steps[shared].source, "/data/media/10"));
 }
 
 static void a_small_table_is_never_overrun(void)
@@ -68,6 +77,7 @@ int main(void)
 {
 	RUN(builds_the_plan_for_one_user);
 	RUN(no_bundle_no_mount);
+	RUN(antigravity_mounts_shared_storage);
 	RUN(a_small_table_is_never_overrun);
 	return CHECK_DONE();
 }

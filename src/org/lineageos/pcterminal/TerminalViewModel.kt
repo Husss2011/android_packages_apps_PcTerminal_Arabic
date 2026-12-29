@@ -144,6 +144,15 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
         state.update { it.copy(page = page, error = null) }
         if (page == Page.MANAGE) watchUsage() else stopUsage()
         if (page == Page.DEVICES) watchDevices() else stopDevices()
+        if (page == Page.SETTINGS) loadFeatures()
+    }
+
+    private fun loadFeatures() {
+        viewModelScope.launch(Dispatchers.IO) {
+            DaemonConnection.withClient { it.features() }.valueOrNull()?.let { features ->
+                state.update { it.copy(features = features) }
+            }
+        }
     }
 
     fun showInstall() {
@@ -196,6 +205,7 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
     private fun reloadContainers() {
         val result = DaemonConnection.withClient { it.list() }
         state.update { ui -> result.valueOrNull()?.let { ui.copy(containers = it) } ?: ui.copy(error = ContainerError.UNREACHABLE) }
+        if (result is DaemonResult.Ok) AntigravityProvider.notifyChange(getApplication())
     }
 
     // ---- shells --------------------------------------------------------------------------
@@ -423,13 +433,16 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
         state.update { it.copy(usbDevices = devices ?: it.usbDevices, usbDisks = disks ?: it.usbDisks, features = features ?: it.features) }
     }
 
-    /** One switch of the Devices page (README, "Gamepads, KVM and the VPN"); the network follows the VPN switch at once. */
+    /** One switch of the Devices or Settings page; the network follows the VPN switch at once. */
     fun setFeatures(update: FeaturesUpdate) {
         viewModelScope.launch(Dispatchers.IO) {
             val result = DaemonConnection.withClient { it.features(update) }
             result.valueOrNull()?.let { features -> state.update { it.copy(features = features) } }
             if (update.isVpnFollowed != null) {
                 DaemonConnection.withClient { it.network(findDnsServers(getApplication()), findVpnNetwork(getApplication())) }
+            }
+            if (update.antigravity != null) {
+                AntigravityProvider.notifyChange(getApplication())
             }
         }
     }

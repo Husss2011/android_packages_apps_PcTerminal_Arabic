@@ -20,6 +20,7 @@ struct pc_features {
 	int kfd;    /* /dev/kfd, ROCm's compute device of AMD GPUs */
 	int uinput; /* /dev/uinput: virtual keyboards, mice and controllers (Steam Input) that Android also gets */
 	int tun;    /* /dev/net/tun, for a network namespace a container makes itself (podman's pasta, slirp4netns) */
+	char antigravity[32]; /* the container serving Google Antigravity on 127.0.0.1:2222, or "" when off */
 };
 
 void init_features(struct pc_features *f);
@@ -31,3 +32,5 @@ int save_features(const char *path, const struct pc_features *f);
 /* <data_root>/<user>/features.json */
 void read_user_features(const struct sys_env *env, unsigned user, struct pc_features *f);
 void build_features_path(const struct sys_env *env, unsigned user, char *out, size_t cap);
+/* True when name is the container chosen for Antigravity. */
+int is_antigravity_container(const struct pc_features *f, const char *name);
