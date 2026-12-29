@@ -54,10 +54,14 @@ the same protocol (`list`, `exec`, `apps`, `icon`).
   When the program asks for the mouse (vim, htop, mc: DECSET 1000/1002/1003, SGR 1006), clicks, drags and the
   wheel go to it; hold Shift to select, open the menu or scroll back instead. On the alternate screen (less,
   man) the wheel sends arrow keys. A touchpad's two-finger scroll does the same as the wheel (#679), one line
-  per line height the fingers move (one wheel notch per three lines to a program that asks for the mouse); it
-  arrives as a fake finger classified `CLASSIFICATION_TWO_FINGER_SWIPE` with the distance in
-  `AXIS_GESTURE_SCROLL_Y_DISTANCE`, so it neither selects nor brings the on-screen keyboard. Touchpad pinches
-  and multi-finger swipes are ignored.
+  per line height the fingers move (one wheel notch per three lines to a program that asks for the mouse). The
+  system sends it as a fake finger classified `CLASSIFICATION_TWO_FINGER_SWIPE`; Compose (1.12, trackpad
+  gesture handling on by default) hands that to the view as a mouse pointer with `PanStart`, `PanMove` and
+  `PanEnd` events and the distance in `PointerInputChange.panOffset`, never as a press and moves, so the
+  terminal reads the Pan events. It neither selects nor brings the on-screen keyboard. Touchpad pinches and
+  multi-finger swipes are ignored. To see what the terminal receives, `adb shell setprop log.tag.PcTerminalInput
+  DEBUG` logs one line per pointer event under the tag `PcTerminalInput` (`setprop log.tag.PcTerminalInput ''`
+  turns it off).
 
 Inside a container the person is `<user>` (uid 1000, from the Android user's name, `user` when it has none),
 with passwordless `sudo` when the distribution has sudo, and a root shell one click away otherwise. Their
