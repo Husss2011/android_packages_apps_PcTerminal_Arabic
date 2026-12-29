@@ -142,4 +142,32 @@
     <string name="device_class_tun">网络隧道</string>
     <string name="device_class_camera">摄像头</string>
     <string name="device_class_alsa">直接使用声卡（使用期间 Android 会失去声音）</string>
+
+    <!-- Linux updates (updates/LinuxUpdates.kt, README "Linux updates"). -->
+    <string name="linux_updates_channel">Linux 更新</string>
+    <string name="linux_updates_found">%1$s 有可用更新</string>
+    <string name="linux_updates_upgrading">正在更新 %1$s…</string>
+    <string name="linux_updates_upgrade_done">%1$s 已是最新。</string>
+    <string name="linux_updates_upgrade_failed">无法更新 %1$s。请检查网络连接后重试。</string>
+    <string name="linux_updates_start_failed">%1$s 的更新未能开始。请稍后重试。</string>
+    <string name="linux_updates_action_update">更新</string>
+    <string name="linux_updates_action_check">立即检查</string>
+    <string name="linux_updates_heading">更新</string>
+    <string name="linux_updates_state_checking">正在查找更新…</string>
+    <string name="linux_updates_state_upgrading">正在更新…</string>
+    <string name="linux_updates_state_failed">上次检查或更新未完成。请重试。</string>
+    <string name="linux_updates_state_stopped">启动容器后即可查找更新。</string>
+    <string name="linux_updates_state_never">尚未检查。</string>
+    <string name="linux_updates_state_none">全部已是最新。</string>
+    <string name="linux_updates_unknown">未知</string>
+    <string name="linux_updates_counts">软件包：%1$s。Flatpak 应用：%2$s。</string>
+    <string name="linux_updates_checked">上次检查：%1$s</string>
+    <string name="setting_linux_updates">每天查找 Linux 更新</string>
+    <string name="setting_linux_updates_hint">每天检查一次正在运行的容器。有更新时会显示通知。</string>
+    <plurals name="linux_updates_packages">
+        <item quantity="other">%1$d 个软件包</item>
+    </plurals>
+    <plurals name="linux_updates_flatpaks">
+        <item quantity="other">%1$d 个 Flatpak 应用</item>
+    </plurals>
 </resources>

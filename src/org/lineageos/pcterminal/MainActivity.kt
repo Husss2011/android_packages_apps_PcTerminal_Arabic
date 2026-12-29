@@ -22,6 +22,7 @@ class MainActivity : ComponentActivity() {
         DropDown.registerKey(this)
         if (savedInstanceState == null) {
             runRequested(intent)
+            showRequested(intent)
             if (DropDown.isToggle(intent)) DropDown.showLater(this, DropDown.FIRST_SHOW_DELAY_MS)
         }
     }
@@ -35,6 +36,13 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         if (DropDown.isToggle(intent)) return DropDown.toggle(this)
         runRequested(intent)
+        showRequested(intent)
+    }
+
+    // The notifications of Linux updates open the containers' page (updates/LinuxUpdates.kt).
+    private fun showRequested(intent: Intent) {
+        if (!intent.getBooleanExtra(EXTRA_SHOW_MANAGE, false)) return
+        ViewModelProvider(this)[TerminalViewModel::class.java].showWhenLoaded(Page.MANAGE)
     }
 
     // PcWayland opens the window of an app typed in a tab on this window's display, while this window has the focus.
@@ -81,5 +89,8 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_ARGV = "org.lineageos.pcterminal.extra.ARGV"
         const val EXTRA_CWD = "org.lineageos.pcterminal.extra.CWD"
         const val RUN_ACTIVITY = "org.lineageos.pcterminal.RunActivity"
+
+        /** Opens the Manage containers page, where each container's updates are. */
+        const val EXTRA_SHOW_MANAGE = "org.lineageos.pcterminal.extra.SHOW_MANAGE"
     }
 }

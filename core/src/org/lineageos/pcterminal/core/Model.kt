@@ -50,7 +50,26 @@ data class UpdateStatus(
     val flatpaks: Long?,
     val checked: Long?,
     val isFailed: Boolean,
-)
+) {
+    /** A check or an upgrade runs now. */
+    val isBusy: Boolean get() = state == STATE_CHECKING || state == STATE_UPGRADING
+
+    /** Flatpak apps of both installations, null when no check counted them. */
+    val flatpakCount: Long? get() = if (systemFlatpaks == null && flatpaks == null) null else (systemFlatpaks ?: 0) + (flatpaks ?: 0)
+
+    /** The distro's packages, null when unknown (no check yet, or a distro that cannot count them: -1). */
+    val packageCount: Long? get() = packages?.takeIf { it >= 0 }
+
+    /** Everything a check found to update; 0 when nothing or nothing known. */
+    val pendingCount: Long get() = (packageCount ?: 0) + (flatpakCount ?: 0)
+
+    companion object {
+        const val STATE_STOPPED = "stopped"
+        const val STATE_IDLE = "idle"
+        const val STATE_CHECKING = "checking"
+        const val STATE_UPGRADING = "upgrading"
+    }
+}
 
 /** The container_devices classes (PROTOCOL.md), in the order the manage page lists them. */
 object DeviceClasses {

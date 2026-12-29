@@ -142,4 +142,34 @@
     <string name="device_class_tun">Túneis de rede</string>
     <string name="device_class_camera">Câmeras</string>
     <string name="device_class_alsa">Placas de som direto (o Android perde o som enquanto estiverem em uso)</string>
+
+    <!-- Linux updates (updates/LinuxUpdates.kt, README "Linux updates"). -->
+    <string name="linux_updates_channel">Atualizações do Linux</string>
+    <string name="linux_updates_found">Atualizações para %1$s</string>
+    <string name="linux_updates_upgrading">Atualizando %1$s…</string>
+    <string name="linux_updates_upgrade_done">%1$s está atualizado.</string>
+    <string name="linux_updates_upgrade_failed">Não foi possível atualizar %1$s. Verifique a conexão e tente de novo.</string>
+    <string name="linux_updates_start_failed">A atualização de %1$s não começou. Tente de novo mais tarde.</string>
+    <string name="linux_updates_action_update">Atualizar</string>
+    <string name="linux_updates_action_check">Verificar agora</string>
+    <string name="linux_updates_heading">Atualizações</string>
+    <string name="linux_updates_state_checking">Procurando atualizações…</string>
+    <string name="linux_updates_state_upgrading">Atualizando…</string>
+    <string name="linux_updates_state_failed">A última verificação ou atualização não terminou. Tente de novo.</string>
+    <string name="linux_updates_state_stopped">Inicie o contêiner para procurar atualizações.</string>
+    <string name="linux_updates_state_never">Ainda não verificado.</string>
+    <string name="linux_updates_state_none">Tudo atualizado.</string>
+    <string name="linux_updates_unknown">desconhecido</string>
+    <string name="linux_updates_counts">Pacotes: %1$s. Apps Flatpak: %2$s.</string>
+    <string name="linux_updates_checked">Última verificação: %1$s</string>
+    <string name="setting_linux_updates">Procurar atualizações do Linux todo dia</string>
+    <string name="setting_linux_updates_hint">Os contêineres em execução são verificados uma vez por dia. Uma notificação avisa quando há atualizações.</string>
+    <plurals name="linux_updates_packages">
+        <item quantity="one">%1$d pacote</item>
+        <item quantity="other">%1$d pacotes</item>
+    </plurals>
+    <plurals name="linux_updates_flatpaks">
+        <item quantity="one">%1$d app Flatpak</item>
+        <item quantity="other">%1$d apps Flatpak</item>
+    </plurals>
 </resources>

@@ -36,9 +36,12 @@ import org.lineageos.pcterminal.core.Names
 import org.lineageos.pcterminal.core.ProgramClipboard
 import org.lineageos.pcterminal.core.Tabs
 import org.lineageos.pcterminal.core.UsbDevice
+import org.lineageos.pcterminal.core.UpdateStatus
 import org.lineageos.pcterminal.core.UsbDisk
 import org.lineageos.pcterminal.core.toProvisionError
 import org.lineageos.pcterminal.core.valueOrNull
+import org.lineageos.pcterminal.updates.LinuxUpdatePrefs
+import org.lineageos.pcterminal.updates.LinuxUpdates
 
 enum class Page { LOADING, PICKER, INSTALL, MANAGE, DEVICES, SETTINGS, TERMINAL }
 
@@ -78,6 +81,10 @@ data class TerminalUi(
     val isShiftArrowsSwitchingTabs: Boolean = false,
     /** Programs in the terminal may read the clipboard with OSC 52 (Settings page); setting it is always allowed. */
     val isClipboardReadAllowed: Boolean = false,
+    /** The daily check of the running containers' packages (Settings page, README "Linux updates"); off by default. */
+    val isCheckingUpdatesDaily: Boolean = false,
+    /** The last update check of each container, read while the Manage page shows. */
+    val updates: Map<String, UpdateStatus> = emptyMap(),
 )
 
 /** The tab of the Android shell: no container can have this name (they are lower case). */
@@ -93,6 +100,7 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
             }.getOrDefault(false),
             isShiftArrowsSwitchingTabs = settings.getBoolean(KEY_SHIFT_ARROWS_SWITCH_TABS, false),
             isClipboardReadAllowed = settings.getBoolean(KEY_CLIPBOARD_READ, false),
+            isCheckingUpdatesDaily = LinuxUpdatePrefs(application).isCheckingDaily,
         )
     )
     val ui: StateFlow<TerminalUi> = state
@@ -103,6 +111,9 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
     private val handoff = DiskHandoff.of(application)
     private val cpuReadings = mutableMapOf<String, CpuReading>()
     private var backupClient: ContainerClient<FileDescriptor>? = null
+
+    @Volatile
+    private var requestedPage: Page? = null
 
     val userName: String = Names.buildUserName(application.getSystemService(UserManager::class.java)?.userName.orEmpty())
 
@@ -116,8 +127,15 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
         val result = DaemonConnection.withClient { it.list() }
         val containers = result.valueOrNull() ?: return state.update { it.copy(page = Page.PICKER, error = ContainerError.UNREACHABLE) }
         state.update { it.copy(containers = containers) }
-        // Always the containers page, also with one container or none: the Android shell is there.
-        show(Page.PICKER)
+        // Always the containers page, also with one container or none: the Android shell is there; or the page a
+        // notification asked for.
+        show(requestedPage ?: Page.PICKER)
+    }
+
+    /** [page] now, or once the containers are loaded (a notification may open the app). */
+    fun showWhenLoaded(page: Page) {
+        requestedPage = page
+        if (state.value.page != Page.LOADING) show(page)
     }
 
     // ---- pages ---------------------------------------------------------------------------
@@ -152,6 +170,11 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
     fun setClipboardReadAllowed(isOn: Boolean) {
         settings.edit().putBoolean(KEY_CLIPBOARD_READ, isOn).apply()
         state.update { it.copy(isClipboardReadAllowed = isOn) }
+    }
+
+    fun setCheckingUpdatesDaily(isOn: Boolean) {
+        LinuxUpdates.schedule(getApplication(), isOn)
+        state.update { it.copy(isCheckingUpdatesDaily = isOn) }
     }
 
     /** OSC 52 of every tab: the system clipboard, read only while the switch allows it. */
@@ -304,6 +327,21 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
     fun setDeviceClass(name: String, deviceClass: String, isOn: Boolean) =
         runOnContainer(name) { it.setDeviceClass(name, deviceClass, isOn) }
 
+    /** A new update check of a running container; the Manage page shows its progress and result. */
+    fun checkUpdates(name: String) = runOnContainer(name) { it.updates(name, check = true) }
+
+    /** Upgrades the container's packages and Flatpak apps in the background; a notification tells the end. */
+    fun upgradeContainer(name: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            withBusy(name) {
+                val result = LinuxUpdates.startUpgrade(getApplication(), name, isTellingFailure = false)
+                if (result is DaemonResult.Failed) state.update { it.copy(error = result.error) }
+                readUpdates()
+                reloadContainers()
+            }
+        }
+    }
+
     private fun <T> runOnContainer(name: String, action: (ContainerClient<FileDescriptor>) -> DaemonResult<T>) {
         viewModelScope.launch(Dispatchers.IO) {
             withBusy(name) {
@@ -351,6 +389,12 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
             c.name to Usage(stats?.memoryBytes, percent, stats?.pids, stats?.diskBytes)
         }
         state.update { it.copy(usage = usage) }
+        readUpdates()
+    }
+
+    private fun readUpdates() {
+        val updates = state.value.containers.mapNotNull { c -> DaemonConnection.withClient { it.updates(c.name) }.valueOrNull()?.let { c.name to it } }.toMap()
+        state.update { it.copy(updates = updates) }
     }
 
     // ---- USB devices and drives ----------------------------------------------------------

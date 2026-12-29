@@ -178,6 +178,8 @@ Host trials (`--rootless`) map only container root, so they start no session.
 | Arch's package keyring (as root, once) | `sh -c` with `pacman-key --init && pacman-key --populate`, as root with `HOME=/root` and a private `/etc/pacman.d/gnupg`, until the keyring has `trustdb.gpg` and a public keyring | `pacman-key` (Arch) |
 | sound and graphics packages (as root, until they are in) | `sh -c` with the distribution's script (below, "Sound and graphics"), while the container has `/var/lib/pc-containerd/base-packages.todo`, at most once per start | the package manager and a network |
 | sound | `pipewire`, which starts `wireplumber` and `pipewire-pulse` | `pipewire`, `wireplumber`, `pipewire-pulseaudio` / `pipewire`, `wireplumber`, `pipewire-pulse` / the same as Debian |
+| cameras | `/run/pc-x11/bin/pc-camera`, Android's cameras as PipeWire camera nodes (PcWayland's `x11/pc-camera`; it waits for PipeWire and the bridge, and logs to `/var/tmp/pc-camera.log`) | nothing: the X11 bundle, and PipeWire for apps to see them |
+| Android's sound devices | `/run/pc-x11/bin/pc-audio`, Android's outputs and inputs as PipeWire sinks and sources (PcWayland's `x11/pc-audio`). pc-portal starts it itself with its log, so this piece is skipped while the portal is starting in the same round; it starts pc-audio only when the portal already ran without it (it ended, or the portal left because another one serves the bus) or the bundle has no portal. A second pc-audio finds its lock taken and ends | nothing: the X11 bundle, and PipeWire |
 | X11 | `/run/pc-x11/bin/xwayland-satellite :0`, running the bundle's Xwayland (glamor, DRI3, GLX: OpenGL apps on the GPU) | nothing: the X11 bundle |
 | X11, without the bundle | `xwayland-satellite :0` | `xwayland-satellite`, `xorg-x11-server-Xwayland` / `xwayland` and a built satellite / `xwayland-satellite`, `xorg-xwayland` |
 | system tray of old X11 apps | `/run/pc-x11/bin/pc-tray-x11`, the XEmbed tray of display `:0` | nothing: the X11 bundle |
@@ -194,6 +196,11 @@ Host trials (`--rootless`) map only container root, so they start no session.
   them). The compositor plays each container's `.out` on an `AudioTrack` of its own, so Android mixes two
   containers playing at once, and records the microphone into `.in` only while the source reads it (PcWayland's
   README, "Audio"). PulseAudio programs reach `pipewire-pulse` at `/run/user/1000/pulse/native` (`PULSE_SERVER`).
+- **Cameras.** The `cameras` piece gives PipeWire apps (browsers through the camera portal, OBS, GNOME's Snapshot,
+  anything on libcamera's or PipeWire's camera API) Android's cameras, the built-in ones included. Apps that only open
+  `/dev/video*` themselves (V4L2 directly: Cheese without PipeWire, old Skype, `ffmpeg -f v4l2`) do not get Android's
+  cameras this way; the `camera` device class (below, "Devices") hands them the UVC `/dev/video*` nodes directly while
+  Android is not using that camera.
 - **The X11 bundle.** `/system_ext/pc-x11`, bind-mounted read-only at `/run/pc-x11` in every container: Xwayland
   (with glamor, DRI3 and GLX, and its own Mesa with every Gallium driver), xwayland-satellite, xkbcomp with the XKB data, dbus-daemon, pc-tray, pc-tray-x11,
   pc-notifications, pc-portal and pc-screencast (with libpipewire, its client modules, SPA's plugins and
@@ -727,6 +734,24 @@ maps, with the stderr's last line. `launch_status` reads a record later (or wait
 launch should have a connection of its own: the connection waits for the event. The apps' `apps` entries also say
 `multi_window` (`SingleMainWindow=false` in the desktop file): a second click may open a second copy.
 
+### App changes
+
+`watch_apps` (PROTOCOL.md) keeps a connection open and sends `{"id":N,"event":"apps_changed","name":"debian","reason":"files"}`
+when the desktop files a container's launcher entries come from may have changed, so the compositor reads `apps` again
+instead of polling (PcWayland's `AppWatch`). The daemon's process for that connection (`appwatch.c`, `handle_watch_apps`)
+puts an inotify watch on each `applications/` folder that `apps` reads for every running container: the home's
+`~/.local/share/applications` (or `XDG_DATA_HOME`'s), `XDG_DATA_DIRS`' (`/usr/local/share/applications`,
+`/usr/share/applications`), and Flatpak's exports, `/var/lib/flatpak/exports/share/applications` and
+`/var/lib/flatpak-user/exports/share/applications` (the user installation is there, `FLATPAK_USER_DIR`, not in
+`~/.local/share/flatpak`). Each folder is opened as `apps` opens it, through the rootfs or the home with `inroot.h`,
+and the watch goes on the open folder (`/proc/self/fd/N`), so a link in a container never points it at a host folder. A
+folder that does not exist yet (no Flatpak app installed, no user entry) is waited for on its nearest parent, and
+watched once it appears. A `.desktop` file that is created (a link from Flatpak), renamed into place (dpkg, rpm),
+written or removed, or a folder that goes away, makes an event; the changes of one container within 500 ms make one.
+Containers without an own home share Android's storage as home, and share its watch: each gets the event. Every
+second the daemon looks for containers that started (`"reason":"started"`, watched from then on) or stopped or were
+deleted (`"reason":"stopped"`). The watch ends when the client hangs up.
+
 ### Updates
 
 `updates` with `"check":true` runs, in a running container and in the background, a check of the distro's packages as
@@ -738,8 +763,9 @@ Flatpak's system installation, and as the user of the user's own Flatpak install
 reads them: `packages`, `system_flatpaks`, `flatpaks` (null when unknown), `checked` (Unix time) and `failed`.
 `upgrade` applies them (`apt-get dist-upgrade`, `dnf upgrade`, `pacman -Syu`, `zypper update`, `apk upgrade`,
 `xbps-install -u`, `flatpak update` of both installations), starting a stopped container; the log is
-`/var/log/pc-updates.log`. PcWayland decides when to check (once a day for running containers) and shows the
-notification with its Update action. A run while another runs gives up.
+`/var/log/pc-updates.log`. The Terminal app decides when to check (once a day for running containers, when the person
+turned it on) and shows the notification with its Update action (below, "Linux updates"). A run while another runs
+gives up.
 
 ### Keyring
 
@@ -928,15 +954,34 @@ is opened, and its update notifications are off until the person turns them on.
   `updates` script in every **running** container (it never starts one) and posts one notification on the channel
   `store_updates` ("Linux app updates"); tapping it opens the Updates tab of that container
   (`StoreActivity.EXTRA_TAB`, `EXTRA_CONTAINER`).
-- **For other update checks** (apt, dnf and friends): reuse `FlatpakRunner.run(container, FlatpakTask(script,
-  isRoot))`, which works for any script, not only flatpak's. The store owns the job id and notification id 52901
-  and keeps 52901 to 52909; take another range (for example 52910 and up) and a channel of your own, so the person
-  can turn each off on its own.
+- **Ids.** The store owns the job id and notification id 52901 and keeps 52901 to 52909. The distro's package updates
+  (below, "Linux updates") use 52910 and up and the channel `linux_updates`, so the person can turn each off on its
+  own.
+
+### Linux updates
+
+The daemon's `updates` and `upgrade` (above, "Updates") get their buttons and notifications from the Terminal app
+(`updates/LinuxUpdates.kt`):
+
+- **Manage containers** has an Updates part on each container: the state (looking, updating, up to date, what is
+  waiting, a check or update that did not finish), the packages and Flatpak apps to update, when it was last checked,
+  **Check now** (a running container: `updates` with `check`) and **Update** (`start` with the current network, then
+  `upgrade`; a stopped container starts). The page reads `updates` with the usage, every 2 s.
+- **Settings** has "Look for Linux updates every day", **off by default**. On, a periodic JobScheduler job (id 52910,
+  once a day, any network, persisted) asks every **running** container for a check (it never starts one) and
+  schedules a follow job (id 52911, a minute later) that reads `updates` again until each check ended (at most two
+  hours of minutes). A container whose new check found something gets the notification "Updates for <container>"
+  (channel `linux_updates`, "Linux updates"; id 52910 with the container's name as tag, so one per container) with the
+  packages and Flatpak apps it found and an **Update** action (`updates/LinuxUpdateReceiver`, not exported). Tapping
+  the notification opens Manage containers (`MainActivity.EXTRA_SHOW_MANAGE`).
+- **Update**, from the page or the notification, shows "Updating <container>" on that notification while `updates`
+  says `upgrading`, then "<container> is up to date" or that it could not be updated (with Update again). The store's
+  ids are 52901 to 52909; these take 52910 and 52911.
 
 ## Protocol
 
 [`containerd/PROTOCOL.md`](containerd/PROTOCOL.md) is the contract: one JSON object per line, `version`, `list`,
-`create`, `provision`, `start`, `stop`, `delete`, `rename`, `exec`, `kill`, `android_shell`, `resize`, `apps`, `icon`, `stats`, `base_logs`, `container_options`, `launch_status`, `updates`, `upgrade`, `usb_list`,
+`create`, `provision`, `start`, `stop`, `delete`, `rename`, `exec`, `kill`, `android_shell`, `resize`, `apps`, `icon`, `stats`, `base_logs`, `container_options`, `launch_status`, `updates`, `upgrade`, `watch_apps`, `usb_list`,
 `usb_share`, `usb_unshare`, `disk_list`, `disk_share`, `disk_unshare`, progress events, fds by
 `SCM_RIGHTS`, error codes. Change it only together with `containerd/src/server.c`, `ContainerClient.kt` and this
 README.

@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import java.text.DateFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -50,6 +51,9 @@ import org.lineageos.pcterminal.core.DeviceClasses
 import org.lineageos.pcterminal.core.Formats
 import org.lineageos.pcterminal.core.MicrophoneChoice
 import org.lineageos.pcterminal.core.Names
+import org.lineageos.pcterminal.core.UpdateStatus
+import org.lineageos.pcterminal.updates.LinuxUpdates
+import androidx.compose.ui.platform.LocalContext
 import org.lineageos.pcui.scroll.desktopScroll
 
 private val PAGE_MAX_WIDTH = 960.dp
@@ -147,7 +151,8 @@ fun ManagePage(ui: TerminalUi, viewModel: TerminalViewModel) {
         if (ui.containers.isEmpty()) item { Text(stringResource(R.string.manage_empty)) }
         items(ui.containers, key = { it.name }) { container ->
             ManageCard(
-                container, ui.usage[container.name], container.name in ui.busy || ui.backup != null, viewModel, onDialog = { dialog = it },
+                container, ui.usage[container.name], ui.updates[container.name], container.name in ui.busy || ui.backup != null, viewModel,
+                onDialog = { dialog = it },
                 onBackup = {
                     exporting = container.name
                     exportLauncher.launch(buildBackupFileName(container.name))
@@ -173,6 +178,7 @@ fun ManagePage(ui: TerminalUi, viewModel: TerminalViewModel) {
 private fun ManageCard(
     container: Container,
     usage: Usage?,
+    updates: UpdateStatus?,
     isBusy: Boolean,
     viewModel: TerminalViewModel,
     onDialog: (Dialog) -> Unit,
@@ -210,6 +216,51 @@ private fun ManageCard(
                 Switch(checked = container.isSystemd, onCheckedChange = { viewModel.setSystemd(container.name, it) }, enabled = !isBusy)
             }
             DeviceClassRows(container, isBusy, viewModel)
+            UpdatesSection(container, updates, isBusy, viewModel)
+        }
+    }
+}
+
+/** What the state of the last update check says (README, "Linux updates"), by the daemon's state. */
+private val UPDATE_STATE_TEXTS: Map<String, Int> = mapOf(
+    UpdateStatus.STATE_CHECKING to R.string.linux_updates_state_checking,
+    UpdateStatus.STATE_UPGRADING to R.string.linux_updates_state_upgrading,
+)
+
+/** The line under the Updates heading: running work first, then what the last check found. */
+@Composable
+private fun describeUpdateState(status: UpdateStatus): String {
+    UPDATE_STATE_TEXTS[status.state]?.let { return stringResource(it) }
+    if (status.isFailed) return stringResource(R.string.linux_updates_state_failed)
+    if (status.checked == null) return stringResource(if (status.state == UpdateStatus.STATE_STOPPED) R.string.linux_updates_state_stopped else R.string.linux_updates_state_never)
+    if (status.pendingCount > 0) return LinuxUpdates.describeCounts(LocalContext.current, status)
+    return stringResource(R.string.linux_updates_state_none)
+}
+
+private fun formatCount(count: Long?, unknown: String): String = count?.toString() ?: unknown
+
+/** The container's package updates: state, what is waiting, when it was checked, and the buttons. */
+@Composable
+private fun UpdatesSection(container: Container, status: UpdateStatus?, isBusy: Boolean, viewModel: TerminalViewModel) {
+    val isRunning = container.state == ContainerState.RUNNING
+    val isWorking = status?.isBusy == true
+    Text(stringResource(R.string.linux_updates_heading), style = MaterialTheme.typography.titleSmall)
+    status?.let { Text(describeUpdateState(it)) }
+    status?.takeIf { it.checked != null }?.let {
+        val unknown = stringResource(R.string.linux_updates_unknown)
+        Text(
+            stringResource(R.string.linux_updates_counts, formatCount(it.packageCount, unknown), formatCount(it.flatpakCount, unknown)),
+            style = MaterialTheme.typography.bodySmall,
+        )
+        val checked = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date((it.checked ?: 0) * 1000))
+        Text(stringResource(R.string.linux_updates_checked, checked), style = MaterialTheme.typography.bodySmall)
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { viewModel.checkUpdates(container.name) }, enabled = !isBusy && isRunning && !isWorking) {
+            Text(stringResource(R.string.linux_updates_action_check))
+        }
+        Button(onClick = { viewModel.upgradeContainer(container.name) }, enabled = !isBusy && !isWorking) {
+            Text(stringResource(R.string.linux_updates_action_update))
         }
     }
 }

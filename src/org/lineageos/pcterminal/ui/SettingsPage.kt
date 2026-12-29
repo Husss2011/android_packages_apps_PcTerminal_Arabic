@@ -44,6 +44,15 @@ fun SettingsPage(ui: TerminalUi, viewModel: TerminalViewModel) {
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.setting_linux_updates), Modifier.weight(1f))
+                        Switch(checked = ui.isCheckingUpdatesDaily, onCheckedChange = viewModel::setCheckingUpdatesDaily)
+                    }
+                    Text(
+                        stringResource(R.string.setting_linux_updates_hint),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }

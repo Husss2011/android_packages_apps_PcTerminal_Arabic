@@ -142,4 +142,34 @@
     <string name="device_class_tun">Network tunnels</string>
     <string name="device_class_camera">Cameras</string>
     <string name="device_class_alsa">Sound cards directly (Android loses them while in use)</string>
+
+    <!-- Linux updates (updates/LinuxUpdates.kt, README "Linux updates"). -->
+    <string name="linux_updates_channel">Linux updates</string>
+    <string name="linux_updates_found">Updates for %1$s</string>
+    <string name="linux_updates_upgrading">Updating %1$s…</string>
+    <string name="linux_updates_upgrade_done">%1$s is up to date.</string>
+    <string name="linux_updates_upgrade_failed">%1$s could not be updated. Check the connection and try again.</string>
+    <string name="linux_updates_start_failed">The update of %1$s did not start. Try again later.</string>
+    <string name="linux_updates_action_update">Update</string>
+    <string name="linux_updates_action_check">Check now</string>
+    <string name="linux_updates_heading">Updates</string>
+    <string name="linux_updates_state_checking">Looking for updates…</string>
+    <string name="linux_updates_state_upgrading">Updating…</string>
+    <string name="linux_updates_state_failed">The last check or update did not finish. Try again.</string>
+    <string name="linux_updates_state_stopped">Start the container to look for updates.</string>
+    <string name="linux_updates_state_never">Not checked yet.</string>
+    <string name="linux_updates_state_none">Everything is up to date.</string>
+    <string name="linux_updates_unknown">unknown</string>
+    <string name="linux_updates_counts">Packages: %1$s. Flatpak apps: %2$s.</string>
+    <string name="linux_updates_checked">Last checked: %1$s</string>
+    <string name="setting_linux_updates">Look for Linux updates every day</string>
+    <string name="setting_linux_updates_hint">Running containers are checked once a day. A notification shows when there are updates.</string>
+    <plurals name="linux_updates_packages">
+        <item quantity="one">%1$d package</item>
+        <item quantity="other">%1$d packages</item>
+    </plurals>
+    <plurals name="linux_updates_flatpaks">
+        <item quantity="one">%1$d Flatpak app</item>
+        <item quantity="other">%1$d Flatpak apps</item>
+    </plurals>
 </resources>

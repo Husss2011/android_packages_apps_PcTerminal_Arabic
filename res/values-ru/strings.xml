@@ -142,4 +142,38 @@
     <string name="device_class_tun">Сетевые туннели</string>
     <string name="device_class_camera">Камеры</string>
     <string name="device_class_alsa">Звуковые карты напрямую (Android теряет звук, пока они заняты)</string>
+
+    <!-- Linux updates (updates/LinuxUpdates.kt, README "Linux updates"). -->
+    <string name="linux_updates_channel">Обновления Linux</string>
+    <string name="linux_updates_found">Обновления для %1$s</string>
+    <string name="linux_updates_upgrading">Обновление %1$s…</string>
+    <string name="linux_updates_upgrade_done">%1$s обновлён.</string>
+    <string name="linux_updates_upgrade_failed">Не удалось обновить %1$s. Проверьте подключение и повторите попытку.</string>
+    <string name="linux_updates_start_failed">Обновление %1$s не началось. Повторите попытку позже.</string>
+    <string name="linux_updates_action_update">Обновить</string>
+    <string name="linux_updates_action_check">Проверить сейчас</string>
+    <string name="linux_updates_heading">Обновления</string>
+    <string name="linux_updates_state_checking">Поиск обновлений…</string>
+    <string name="linux_updates_state_upgrading">Обновление…</string>
+    <string name="linux_updates_state_failed">Последняя проверка или обновление не завершились. Повторите попытку.</string>
+    <string name="linux_updates_state_stopped">Запустите контейнер, чтобы искать обновления.</string>
+    <string name="linux_updates_state_never">Ещё не проверялось.</string>
+    <string name="linux_updates_state_none">Всё обновлено.</string>
+    <string name="linux_updates_unknown">неизвестно</string>
+    <string name="linux_updates_counts">Пакеты: %1$s. Приложения Flatpak: %2$s.</string>
+    <string name="linux_updates_checked">Последняя проверка: %1$s</string>
+    <string name="setting_linux_updates">Искать обновления Linux каждый день</string>
+    <string name="setting_linux_updates_hint">Запущенные контейнеры проверяются раз в день. При наличии обновлений появится уведомление.</string>
+    <plurals name="linux_updates_packages">
+        <item quantity="one">%1$d пакет</item>
+        <item quantity="few">%1$d пакета</item>
+        <item quantity="many">%1$d пакетов</item>
+        <item quantity="other">%1$d пакета</item>
+    </plurals>
+    <plurals name="linux_updates_flatpaks">
+        <item quantity="one">%1$d приложение Flatpak</item>
+        <item quantity="few">%1$d приложения Flatpak</item>
+        <item quantity="many">%1$d приложений Flatpak</item>
+        <item quantity="other">%1$d приложения Flatpak</item>
+    </plurals>
 </resources>
