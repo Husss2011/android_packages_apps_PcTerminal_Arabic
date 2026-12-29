@@ -31,6 +31,8 @@ int save_container_config(const char *path, const struct container *c)
 	jw_key_int(&w, "created", c->created);
 	jw_key_string(&w, "user", c->user);
 	jw_key_bool(&w, "own_home", c->own_home);
+	jw_key_string(&w, "microphone", *c->microphone ? c->microphone : MICROPHONE_ASK);
+	jw_key_bool(&w, "systemd", c->use_systemd);
 	jw_key(&w, "uid_map");
 	jw_begin_object(&w);
 	jw_key_int(&w, "inside", 0);
@@ -61,7 +63,19 @@ static int read_config_json(const struct json *j, struct container *c)
 		return -1;
 	c->id_base = (unsigned)outside;
 	c->own_home = json_bool(j, "own_home", 0);
+	c->use_systemd = json_bool(j, "systemd", 0);
+	const char *microphone = json_string(j, "microphone");
+	snprintf(c->microphone, sizeof c->microphone, "%s", is_microphone_choice(microphone) ? microphone : MICROPHONE_ASK);
 	return is_valid_user_name(c->user) ? 0 : -1;
+}
+
+int is_microphone_choice(const char *s)
+{
+	static const char *const CHOICES[] = { MICROPHONE_ASK, "allow", "deny" };
+	for (size_t i = 0; s && i < sizeof CHOICES / sizeof *CHOICES; i++)
+		if (!strcmp(s, CHOICES[i]))
+			return 1;
+	return 0;
 }
 
 int read_container_config(const char *path, struct container *c)

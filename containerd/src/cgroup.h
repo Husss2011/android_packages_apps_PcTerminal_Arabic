@@ -10,13 +10,26 @@ struct cgroup_stats {
 	unsigned long long memory_bytes, cpu_usec, pids;
 };
 
+/* A container whose init is systemd (README, "systemd") owns its group (delegation) and makes groups below it;
+ * systemd moves itself to init.scope, and the processes the daemon starts go to this group of their own. */
+#define SESSION_SUBGROUP "pc-session"
+#define SUBGROUP_DEPTH_MAX 4
+
 void build_cgroup_dir(const char *cgroup_root, unsigned user, const char *name, char *out, size_t cap);
+/* Gives the group to the container's root (id_base), as systemd's delegation asks: the folder, cgroup.procs,
+ * cgroup.subtree_control and cgroup.threads. -1 when one could not be given. */
+int delegate_cgroup(const char *cgroup_dir, unsigned id_base);
+/* Whether the group and the groups below it have no process: cgroup.events' populated, else cgroup.procs. */
+int is_group_empty(const char *cgroup_dir);
+/* rmdir of the groups below the group (deepest first) and of the group; rmdir's result for the group itself. */
+int remove_group_tree(const char *cgroup_dir);
 /* usage_usec of a cpu.stat text. */
 int parse_cpu_usage(const char *text, unsigned long long *usec);
-/* The group's process whose pid inside its pid namespace is 1; -1 when none (the container is stopped). */
+/* The group's process whose pid inside its pid namespace is 1, looked for in the groups below it too (systemd's
+ * init.scope); -1 when none (the container is stopped). */
 int find_init_pid(const char *cgroup_dir, const char *proc);
-/* The base name of argv[0] of each process of the group (cgroup.procs order), each followed by '\n', into
- * out; the number of names, or -1 when the group cannot be read. Names that do not fit are left out. */
+/* The base name of argv[0] of each process of the group and the groups below it (cgroup.procs order), each followed
+ * by '\n', into out; the number of names, or -1 when the group cannot be read. Names that do not fit are left out. */
 int list_group_programs(const char *cgroup_dir, const char *proc, char *out, size_t cap);
 /* The pid of a host process inside its own pid namespace (last NSpid field); -1 when unknown. */
 int find_ns_pid(const char *proc, int pid);

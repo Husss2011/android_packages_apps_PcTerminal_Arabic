@@ -37,6 +37,7 @@ struct start_spec {
 	int plan_count;
 	const char *resolv_conf; /* text for /etc/resolv.conf, or NULL to leave it */
 	int is_own_home;         /* the home is the container's own: no Android folder names in it, /etc/skel as its start */
+	int is_systemd;          /* the container's systemd becomes its init (README, "systemd") */
 };
 
 /* A running container the daemon acts on: its external volumes are brought up to date (README, "External
@@ -62,6 +63,10 @@ struct exec_spec {
 	int use_pty, rows, cols;
 	unsigned id_base;       /* host id of container id 0 */
 	int is_rootless;
+	/* A launch the daemon follows (README, "Launches"): a process of its own waits for the command, keeps the end of
+	 * its stderr and writes how it ended to track_fd, a file of the host; *pid is then the command's pid inside. */
+	int is_tracked;
+	int track_fd;
 };
 
 struct sys_ops {

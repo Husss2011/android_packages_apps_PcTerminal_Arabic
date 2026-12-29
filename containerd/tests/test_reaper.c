@@ -68,7 +68,7 @@ static int run_sleep(int init, int other_than)
 	static char *argv[] = { "/usr/bin/sleep", "1000", NULL }, *envp[] = { "PATH=/usr/bin:/bin", NULL };
 	char error[256];
 	int pty = -1, pid = -1;
-	struct exec_spec spec = { init, cgroup_dir, argv, envp, "/", 1000, 1000, 0, 0, 0, ID_BASE, 0 };
+	struct exec_spec spec = { init, cgroup_dir, argv, envp, "/", 1000, 1000, 0, 0, 0, ID_BASE, 0, 0, -1 };
 	CHECK(!linux_sys_ops()->exec_in(&env, &spec, &pty, &pid, error, sizeof error));
 	CHECK(pid > 1); /* its pid inside the container */
 	return find_host_pid("/usr/bin/sleep", other_than);
@@ -86,7 +86,7 @@ static void the_init_adopts_reaps_and_ends_commands(void)
 	CHECK(!mkdir(cgroup_dir, 0755));
 	plan[0] = (struct mount_step){ .kind = MOUNT_PROC, .source = "proc", .target = "/proc" };
 	plan[1] = (struct mount_step){ .kind = MOUNT_RBIND, .source = "/usr", .target = "/usr" };
-	struct start_spec spec = { "reaper", rootfs, cgroup_dir, "tester", ID_BASE, 0, plan, 2, NULL, 0 };
+	struct start_spec spec = { "reaper", rootfs, cgroup_dir, "tester", ID_BASE, 0, plan, 2, NULL, 0, 0 };
 	int init = -1;
 	CHECK(!linux_sys_ops()->start_init(&env, &spec, &init) && init > 0);
 

@@ -16,11 +16,13 @@
 
 #define CURSOR_SIZE_MIN 8
 #define CURSOR_SIZE_MAX 256
+#define TEXT_SCALE_MIN 50
+#define TEXT_SCALE_MAX 300
 #define SETTINGS_TEXT_MAX 4096
 #define ARCHIVE_STRINGS_MAX (1 << 20)
 #define ZONE_DATA_MAX (1 << 20)
 
-void init_settings(struct pc_settings *s) { *s = (struct pc_settings){ .dark = -1 }; }
+void init_settings(struct pc_settings *s) { *s = (struct pc_settings){ .dark = -1, .clock_24h = -1, .animations = -1 }; }
 
 /* ---- what a request may carry ----------------------------------------------------------- */
 
@@ -75,14 +77,27 @@ static int merge_string(const struct json *j, const char *key, char *out, size_t
 	return json_find(j, key) ? copy_checked(out, cap, json_string(j, key), is_valid) : 0;
 }
 
-static int merge_dark(const struct json *j, struct pc_settings *s)
+static int merge_flag(const struct json *j, const char *key, int *out)
 {
-	const struct json *dark = json_find(j, "dark");
-	if (!dark)
+	const struct json *m = json_find(j, key);
+	if (!m)
 		return 0;
-	if (dark->type != JSON_BOOL)
+	if (m->type != JSON_BOOL)
 		return -1;
-	s->dark = dark->boolean;
+	*out = m->boolean;
+	return 0;
+}
+
+static int merge_dark(const struct json *j, struct pc_settings *s) { return merge_flag(j, "dark", &s->dark); }
+
+static int merge_text_scale(const struct json *j, struct pc_settings *s)
+{
+	long long scale = 0;
+	if (!json_find(j, "text_scale"))
+		return 0;
+	if (json_int(j, "text_scale", &scale) || scale < TEXT_SCALE_MIN || scale > TEXT_SCALE_MAX)
+		return -1;
+	s->text_scale = (int)scale;
 	return 0;
 }
 
@@ -103,7 +118,8 @@ int merge_settings(struct pc_settings *s, const struct json *j)
 		return -1;
 	return merge_string(j, "locale", s->locale, sizeof s->locale, is_locale) |
 	       merge_string(j, "time_zone", s->time_zone, sizeof s->time_zone, is_zone) |
-	       merge_string(j, "accent", s->accent, sizeof s->accent, is_color) | merge_dark(j, s) | merge_cursor_size(j, s);
+	       merge_string(j, "accent", s->accent, sizeof s->accent, is_color) | merge_dark(j, s) | merge_cursor_size(j, s) |
+	       merge_text_scale(j, s) | merge_flag(j, "clock_24h", &s->clock_24h) | merge_flag(j, "animations", &s->animations);
 }
 
 /* ---- the file ---------------------------------------------------------------------------- */
@@ -139,6 +155,12 @@ int save_settings(const char *path, const struct pc_settings *s)
 		jw_key_bool(&w, "dark", s->dark);
 	if (s->cursor_size)
 		jw_key_int(&w, "cursor_size", s->cursor_size);
+	if (s->text_scale)
+		jw_key_int(&w, "text_scale", s->text_scale);
+	if (s->clock_24h >= 0)
+		jw_key_bool(&w, "clock_24h", s->clock_24h);
+	if (s->animations >= 0)
+		jw_key_bool(&w, "animations", s->animations);
 	jw_end_object(&w);
 	int failed = save_text_file(path, jw_line(&w), 0600);
 	jw_free(&w);
@@ -334,7 +356,7 @@ int build_appearance_script(const struct pc_settings *s, unsigned uid, char *out
 	struct script w = { out, cap, 0 };
 	const char *accent = find_accent_name(s->accent);
 	*out = 0;
-	if (s->dark < 0 && !accent && !s->cursor_size)
+	if (s->dark < 0 && !accent && !s->cursor_size && !s->text_scale && s->clock_24h < 0 && s->animations < 0)
 		return 0;
 	add_line(&w, "b=/run/user/%u/bus; i=0\n", uid);
 	add_line(&w, "while [ ! -S \"$b\" ] && [ \"$i\" -lt 50 ]; do sleep 0.1 2>/dev/null || sleep 1; i=$((i+1)); done\n");
@@ -349,6 +371,16 @@ int build_appearance_script(const struct pc_settings *s, unsigned uid, char *out
 		add_line(&w, "s accent-color '%s'\n", accent);
 	if (s->cursor_size)
 		add_line(&w, "s cursor-size %d\n", s->cursor_size);
+	if (s->text_scale)
+		add_line(&w, "s text-scaling-factor %d.%02d\n", s->text_scale / 100, s->text_scale % 100);
+	if (s->clock_24h >= 0)
+		add_line(&w, "s clock-format '%s'\n", s->clock_24h ? "24h" : "12h");
+	/* Qt and KDE apps read their animation speed from kdeglobals, which kwriteconfig keeps as it is otherwise. */
+	if (s->animations >= 0)
+		add_line(&w, "s enable-animations %s\n"
+			     "for k in kwriteconfig6 kwriteconfig5; do command -v $k >/dev/null 2>&1 && "
+			     "$k --file kdeglobals --group KDE --key AnimationDurationFactor %s && break; done\n",
+			 s->animations ? "true" : "false", s->animations ? "1" : "0");
 	add_line(&w, "exit 0\n");
 	return w.used < cap ? 1 : 0;
 }

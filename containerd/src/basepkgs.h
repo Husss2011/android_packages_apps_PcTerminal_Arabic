@@ -31,3 +31,14 @@ const struct base_profile *find_base_profile(const char *distro);
  * (drivers of GPUs the packages may not name the same everywhere) never fail it. Its log is BASE_LOG; a failure writes
  * its BASE_FAIL_* code to BASE_FAILED. */
 int build_base_script(const struct base_profile *p, int is_waited, char *out, size_t cap);
+
+/* Updates of a container's packages (README, "Updates"): UPDATES_DIR holds packages.json and flatpak.json, written by
+ * the scripts below, and "state" ("checking" or "upgrading") while the root script runs. */
+#define UPDATES_DIR "var/lib/pc-containerd/updates"
+#define UPDATES_LOG "var/log/pc-updates.log"
+
+/* The root script that checks (or, with is_upgrade, applies) the updates of the distro's packages and of Flatpak's
+ * system installation; -1 when it does not fit. A run while another runs gives up. */
+int build_updates_script(const struct base_profile *p, int is_upgrade, char *out, size_t cap);
+/* The user's script for its own Flatpak installation. */
+int build_user_updates_script(int is_upgrade, char *out, size_t cap);

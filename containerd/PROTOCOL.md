@@ -180,6 +180,10 @@ that are not running (see `start`) before the command.
 - `user` (optional): `"root"` or the container's `user`; default the container's `user`.
 - `cwd` (optional): default the user's home (`/home/<user>`, `/root` for root).
 - `env` (optional): string values added over the defaults below.
+- `track` (optional, default `false`, only without `pty`): a launch the daemon follows (README, "Launches"). The reply
+  adds `launch`, the id for `launch_status`, and when the command ends within 120 s an event follows on the same
+  connection: `{"id":N,"event":"exit","pid":42,"status":1,"signal":0,"elapsed_ms":800,"stderr":"..."}` (`pid` as in
+  the reply, `status` -1 when a signal ended it, `stderr` its last 4 KiB). Use a connection of its own for it.
 - `pty` (optional, default `false`): when `true`, the daemon creates a pseudo terminal inside the
   container, the command gets it as its controlling terminal on stdin/stdout/stderr, and the **master fd
   is attached to the reply**. `rows`/`cols` (optional, default 24x80) set its size. When `false`, stdin,
@@ -234,6 +238,9 @@ and whenever one changes. Every member is optional: a missing one keeps the stor
 - `dark`: dark mode. `accent`: `#rrggbb`, Android's accent color (Monet's `system_accent1_500`); the daemon uses the
   nearest GNOME accent color (blue, teal, green, yellow, orange, red, pink, purple, or slate for a gray).
 - `cursor_size`: 8 to 256, the pointer's size in pixels at scale 1 (24 for Android's default pointer).
+- `text_scale`: 50 to 300, Android's font size in percent (`Configuration.fontScale` 1.15 is 115).
+- `clock_24h`: Android's 24-hour clock. `animations`: false when Android removes animations (Remove animations, or
+  an animator duration scale of 0).
 
 The daemon keeps them in `/data/linux/<userId>/settings.json` (root's, 0600) and, for each running container (their
 number is `applied`) and at every later start: writes `/etc/localtime` (a link to the distro's
@@ -259,6 +266,44 @@ within a moment. `vpn` is `follow` or `bypass` (see `network`). `screen_reader` 
 each container's session, from the next start or exec of the container on (PcWayland's `a11y` bridge service gives
 it its keys). `kvm_available` is whether the host has
 `/dev/kvm`; `gamepad_nodes` how many controller nodes it has now. Errors: `bad_request`, `io`.
+
+### `container_options`
+
+`{"id":40,"cmd":"container_options","name":"debian","microphone":"allow","systemd":true}` -> `{"id":40,"ok":true,"container":{...}}`
+
+The person's choices for one container, kept in its `config.json`; both members are optional (without them the reply
+only reads them). `microphone` is `ask` (the default), `allow` or `deny`: whether PcWayland gives the container's
+`android-mic` source Android's microphone (README, "Microphone"). `systemd` makes systemd the container's init from
+its next start (README, "systemd"). `list` and every reply with a container carry both. Errors: `not_found`,
+`bad_request`, `io`.
+
+### `launch_status`
+
+`{"id":41,"cmd":"launch_status","launch":"L1767000000-812-0","wait_ms":3000}` ->
+`{"id":41,"ok":true,"state":"exited","status":127,"signal":0,"elapsed_ms":40,"stderr":"foo: error while loading shared libraries..."}`
+
+A launch `exec` followed (`"track":true`): `state` is `running` until the command ends, then `exited` with its exit
+`status` (-1 when a signal ended it), `signal`, `elapsed_ms` and the last 4 KiB of its `stderr` (UTF-8, cut bytes
+replaced by `?`). `wait_ms` (optional, at most 10000) waits that long for the end. Records are kept an hour. Errors:
+`not_found`, `bad_request`.
+
+### `updates`
+
+`{"id":42,"cmd":"updates","name":"debian","check":true}` ->
+`{"id":42,"ok":true,"state":"checking","packages":12,"system_flatpaks":0,"flatpaks":3,"checked":1767000000,"failed":false}`
+
+The last update check of the container (README, "Updates"); with `check` a new check starts in the background when
+the container runs (it never starts one). `state`: `stopped`, `idle`, `checking` or `upgrading`. The counts are null
+until a check wrote them, and `packages` is -1 when the distro cannot tell (Arch without pacman-contrib). Ask again for
+the result. Errors: `not_found`.
+
+### `upgrade`
+
+`{"id":43,"cmd":"upgrade","name":"debian"}` -> `{"id":43,"ok":true,"state":"upgrading"}`
+
+Upgrades the distro's packages and both Flatpak installations in the background, starting a stopped container;
+`updates` shows `upgrading` until it ends, then the new counts and `failed`. Errors: `not_found`, `start_failed`,
+`unsupported` (no package manager the daemon knows).
 
 ### `export`
 
@@ -330,7 +375,7 @@ allowed) when it sets them. The container does not have to be running.
    "icon_path":"/usr/share/icons/hicolor/scalable/apps/org.gnome.TextEditor.svg","icon_format":"svg",
    "terminal":false,"categories":["GNOME","GTK","Utility","TextEditor"],
    "exec_args":["gnome-text-editor","%U"],"keywords":["Texto","Editor"],"mime_types":["text/plain"],
-   "startup_wm_class":null,"path":null,"no_display":false,
+   "startup_wm_class":null,"path":null,"no_display":false,"multi_window":false,
    "file":"/usr/share/applications/org.gnome.TextEditor.desktop","source":"system","flatpak":null,
    "actions":[{"id":"new-window","name":"Nova janela","exec":"gnome-text-editor --new-window",
                "argv":["gnome-text-editor","--new-window"],"exec_args":["gnome-text-editor","--new-window"],
@@ -348,6 +393,7 @@ entry. A daemon older than this ignores both and answers version 1: clients fall
   without `OnlyShowIn` (containers have no `XDG_CURRENT_DESKTOP`, so `NotShowIn` hides nothing).
   `NoDisplay=true` ones only with `all`. Sorted by `id`.
 - `id` is the desktop file id (file name without `.desktop`).
+- `multi_window` (2): the desktop file says `SingleMainWindow=false`, so a second launch may open a second window.
 - `name`, `keywords` and each action's `name`: `Key[<ll_CC@mod>]`, else `Key[<ll_CC>]`, else
   `Key[<ll>]`, else `Key`.
 - `argv`: `Exec` split by the Desktop Entry quoting rules, field codes (`%f %F %u %U %i %c %k`...)

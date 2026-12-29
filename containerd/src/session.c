@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/random.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -249,6 +250,12 @@ static void build_pipewire(struct command *c, program_paths paths) { add_arg(c, 
  * (/run/pc-wayland/bridge); it waits for the bus, and for the compositor. */
 static void build_notifications(struct command *c, program_paths paths) { add_arg(c, "%s", paths[0]); }
 
+/* ---- media players (PcWayland's x11/pc-mpris) ------------------------------------------------- */
+
+/* The session's MPRIS players (org.mpris.MediaPlayer2.*) as Android media sessions, through the compositor's bridge;
+ * it waits for the bus, and for the compositor. */
+static void build_mpris(struct command *c, program_paths paths) { add_arg(c, "%s", paths[0]); }
+
 /* ---- the portal (PcWayland's x11/pc-portal) ------------------------------------------------- */
 
 /* The xdg-desktop-portal backend of the session (org.freedesktop.impl.portal.desktop.capivaos): file
@@ -268,6 +275,185 @@ static int is_screen_reader_off(const struct session_target *t)
 	read_user_features(t->env, user, &f);
 	return !f.screen_reader;
 }
+
+/* Folders made for the fragment: the container's root owns them and everyone reads them, whatever the
+ * daemon's umask. */
+static int give_dir_to_container(void *ctx, int dirfd, const char *name)
+{
+	const struct session_target *t = ctx;
+	fchmodat(dirfd, name, 0755, 0);
+	return t->ops->chown_at(NULL, dirfd, name, t->id_base, t->id_base);
+}
+
+/* ---- systemd's own system bus ------------------------------------------------------------------ */
+
+/* A container whose init is systemd starts the distro's D-Bus from dbus.socket: the bundle's bus would take the same
+ * socket. One without the distro's D-Bus still gets the bundle's. */
+static int is_bus_from_systemd(const struct session_target *t)
+{
+	return t->is_systemd && (has_file(t, "usr/lib/systemd/system/dbus.socket") || has_file(t, "lib/systemd/system/dbus.socket"));
+}
+
+/* ---- the keyring (README, "Keyring") ------------------------------------------------------------- */
+
+/* The login keyring's password, made at the first start and kept in the rootfs (it goes with the container's backups),
+ * readable by the container's user alone: there is no login whose password PAM could hand to gnome-keyring. */
+#define KEYRING_DIR "var/lib/pc-containerd/keyring"
+#define KEYRING_SECRET KEYRING_DIR "/secret"
+#define KEYRING_SECRET_BYTES 32
+
+static int give_to_user(const struct session_target *t, int dirfd, const char *name, mode_t mode)
+{
+	fchmodat(dirfd, name, mode, 0);
+	return t->ops->chown_at(NULL, dirfd, name, t->id_base + CONTAINER_USER_ID, t->id_base + CONTAINER_USER_ID);
+}
+
+static int write_keyring_secret(const struct session_target *t)
+{
+	unsigned char bytes[KEYRING_SECRET_BYTES];
+	char text[KEYRING_SECRET_BYTES * 2 + 1];
+	if (has_file(t, KEYRING_SECRET))
+		return 0;
+	if (make_dirs_in_root(t->root_fd, "var/lib/pc-containerd", 0755, give_dir_to_container, (void *)t))
+		return -1;
+	int parent = open_in_root(t->root_fd, "var/lib/pc-containerd", O_PATH | O_DIRECTORY, 0);
+	if (parent < 0)
+		return -1;
+	if (!mkdirat(parent, "keyring", 0700))
+		give_to_user(t, parent, "keyring", 0700);
+	int dir = open_in_root(t->root_fd, KEYRING_DIR, O_PATH | O_DIRECTORY, 0);
+	close(parent);
+	int fd = dir < 0 || getentropy(bytes, sizeof bytes) ? -1 : openat(dir, "secret", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+	for (size_t i = 0; i < sizeof bytes; i++)
+		snprintf(text + i * 2, 3, "%02x", bytes[i]);
+	int failed = fd < 0 || write(fd, text, strlen(text)) != (ssize_t)strlen(text) || give_to_user(t, fd, "", 0600);
+	if (fd >= 0)
+		close(fd);
+	if (dir >= 0)
+		close(dir);
+	return failed ? -1 : 0;
+}
+
+/* The secrets component only (no SSH or GPG agent of its own): org.freedesktop.secrets on the session bus, which
+ * libsecret (VS Code, Chrome, GitHub Desktop, Element) and the Secret portal use. --unlock takes the password on
+ * stdin and makes the login keyring with it the first time. */
+static void build_keyring(struct command *c, program_paths paths)
+{
+	add_arg(c, "/bin/sh");
+	add_arg(c, "-c");
+	add_arg(c, "exec %s --foreground --unlock --components=secrets </" KEYRING_SECRET " >/dev/null", paths[0]);
+}
+
+/* ---- printing (README, "Printing") --------------------------------------------------------------- */
+
+/* PcWayland's CUPS backend in the X11 bundle, and where the distro's CUPS runs its backends. CUPS refuses a backend
+ * that root does not own (the bundle's files show as nobody in a container), so it is copied in as the container's root. */
+#define CUPS_BACKEND_BUNDLE "lib/cups/backend/android"
+#define CUPS_BACKEND "usr/lib/cups/backend/android"
+#define CUPS_PPD "etc/cups/pc-android.ppd"
+#define CUPS_QUEUE_DONE "etc/cups/ppd/Android.ppd"
+#define CUPS_BACKEND_MAX (4 << 20)
+
+/* A PostScript printer description that takes PDF as it is (cupsFilter2 with "-"): the backend hands the PDF to
+ * Android's print dialog, which picks the printer, the paper and the copies. */
+static const char ANDROID_PPD[] =
+	"*PPD-Adobe: \"4.3\"\n"
+	"*FormatVersion: \"4.3\"\n"
+	"*FileVersion: \"1.0\"\n"
+	"*LanguageVersion: English\n"
+	"*LanguageEncoding: ISOLatin1\n"
+	"*PCFileName: \"PCANDRD.PPD\"\n"
+	"*Manufacturer: \"Android\"\n"
+	"*Product: \"(Android)\"\n"
+	"*ModelName: \"Android printing\"\n"
+	"*ShortNickName: \"Android printing\"\n"
+	"*NickName: \"Android printing (PDF)\"\n"
+	"*PSVersion: \"(3010.000) 0\"\n"
+	"*LanguageLevel: \"3\"\n"
+	"*ColorDevice: True\n"
+	"*DefaultColorSpace: RGB\n"
+	"*FileSystem: False\n"
+	"*Throughput: \"1\"\n"
+	"*LandscapeOrientation: Plus90\n"
+	"*TTRasterizer: Type42\n"
+	"*cupsVersion: 2.2\n"
+	"*cupsFilter2: \"application/pdf application/vnd.cups-pdf 0 -\"\n"
+	"*OpenUI *PageSize/Media Size: PickOne\n"
+	"*OrderDependency: 10 AnySetup *PageSize\n"
+	"*DefaultPageSize: A4\n"
+	"*PageSize A4/A4: \"<</PageSize[595 842]>>setpagedevice\"\n"
+	"*PageSize Letter/US Letter: \"<</PageSize[612 792]>>setpagedevice\"\n"
+	"*CloseUI: *PageSize\n"
+	"*OpenUI *PageRegion/Media Size: PickOne\n"
+	"*OrderDependency: 10 AnySetup *PageRegion\n"
+	"*DefaultPageRegion: A4\n"
+	"*PageRegion A4/A4: \"<</PageSize[595 842]>>setpagedevice\"\n"
+	"*PageRegion Letter/US Letter: \"<</PageSize[612 792]>>setpagedevice\"\n"
+	"*CloseUI: *PageRegion\n"
+	"*DefaultImageableArea: A4\n"
+	"*ImageableArea A4/A4: \"0 0 595 842\"\n"
+	"*ImageableArea Letter/US Letter: \"0 0 612 792\"\n"
+	"*DefaultPaperDimension: A4\n"
+	"*PaperDimension A4/A4: \"595 842\"\n"
+	"*PaperDimension Letter/US Letter: \"612 792\"\n";
+
+static int write_root_file(const struct session_target *t, const char *rel, const char *data, size_t len, mode_t mode)
+{
+	char base[64];
+	int dir = open_parent_in_root(t->root_fd, rel, base, sizeof base, give_dir_to_container, (void *)t);
+	if (dir < 0)
+		return -1;
+	unlinkat(dir, base, 0);
+	int fd = openat(dir, base, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode);
+	int failed = fd < 0 || write(fd, data, len) != (ssize_t)len || fchmod(fd, mode) || t->ops->chown_at(NULL, fd, "", t->id_base, t->id_base);
+	if (fd >= 0)
+		close(fd);
+	close(dir);
+	return failed ? -1 : 0;
+}
+
+/* The bundle's backend, copied in when the distro has CUPS's backend folder, and the description. */
+static int write_cups_files(const struct session_target *t)
+{
+	char host[PATH_MAX];
+	size_t len = 0;
+	struct stat st;
+	int fd = open_in_root(t->root_fd, "usr/lib/cups/backend", O_PATH | O_DIRECTORY, 0);
+	/* Without the distro's backend folder or the bundle's backend, cupsd still runs for the person's own printers. */
+	if (fd < 0 || !t->env->x11_bundle)
+		return fd >= 0 ? close(fd), 0 : 0;
+	close(fd);
+	snprintf(host, sizeof host, "%s/" CUPS_BACKEND_BUNDLE, t->env->x11_bundle);
+	int src = open(host, O_RDONLY | O_CLOEXEC);
+	char *data = src >= 0 && !fstat(src, &st) && st.st_size > 0 && st.st_size < CUPS_BACKEND_MAX ? malloc((size_t)st.st_size) : NULL;
+	len = data && read(src, data, (size_t)st.st_size) == st.st_size ? (size_t)st.st_size : 0;
+	if (src >= 0)
+		close(src);
+	/* 0700: CUPS runs a backend that others cannot read as root, which hands the job to Android as cupsd's own. */
+	if (len && (write_root_file(t, CUPS_BACKEND, data, len, 0700) || write_root_file(t, CUPS_PPD, ANDROID_PPD, strlen(ANDROID_PPD), 0644)))
+		fprintf(stderr, "pc-containerd: session cups: no Android printer\n");
+	free(data);
+	return 0;
+}
+
+static void build_cupsd(struct command *c, program_paths paths)
+{
+	add_arg(c, "%s", paths[0]);
+	add_arg(c, "-f");
+}
+
+/* The queue, once, after cupsd listens: the default printer of the container, as Android's default is the dialog's. */
+static void build_cups_queue(struct command *c, program_paths paths)
+{
+	add_arg(c, "/bin/sh");
+	add_arg(c, "-c");
+	add_arg(c,
+		"i=0; until %s -r >/dev/null 2>&1 || [ $i -ge 50 ]; do sleep 0.2 2>/dev/null || sleep 1; i=$((i+1)); done\n"
+		"%s -p Android -E -v android:/ -P /" CUPS_PPD " -D 'Android' && %s -d Android\n",
+		paths[0], paths[1], paths[1]);
+}
+
+static int has_cups_queue(const struct session_target *t) { return has_file(t, CUPS_QUEUE_DONE) || !has_file(t, CUPS_BACKEND); }
 
 /* ---- PipeWire's Android sink ---------------------------------------------------------------- */
 
@@ -329,15 +515,6 @@ static void build_audio_conf(int root, const char *name, char *out, size_t cap)
 		snprintf(out + used, cap - used, "]\n");
 }
 
-/* Folders made for the fragment: the container's root owns them and everyone reads them, whatever the
- * daemon's umask. */
-static int give_dir_to_container(void *ctx, int dirfd, const char *name)
-{
-	const struct session_target *t = ctx;
-	fchmodat(dirfd, name, 0755, 0);
-	return t->ops->chown_at(NULL, dirfd, name, t->id_base, t->id_base);
-}
-
 static int write_audio_conf(const struct session_target *t)
 {
 	char text[4096];
@@ -377,15 +554,19 @@ static const struct piece PIECES[] = {
 	{ "locale", { "localedef" }, { { { "localedef" }, build_locale, 0 } }, NULL, 1, has_wanted_locale },
 	{ "pacman-keyring", { "pacman-key" }, { { { "sh", "pacman-key" }, build_pacman_keyring, 0 } }, NULL, 1, has_pacman_keyring },
 	{ "base-packages", { "pc-base-packages" }, { { { "sh" }, build_base_packages, 0 } }, NULL, 1, has_base_packages },
-	{ "system-bus", { "pc-system-bus" }, { { { "pc-system-bus" }, build_system_bus, 1 } }, NULL, 1, NULL },
+	{ "system-bus", { "pc-system-bus" }, { { { "pc-system-bus" }, build_system_bus, 1 } }, NULL, 1, is_bus_from_systemd },
 	{ "flatpak-repo", { "flatpak" }, { { { "flatpak" }, build_flatpak_repo, 0 } }, NULL, 1, has_flatpak_repo },
 	{ "flatpak-user-remote", { "flatpak" }, { { { "flatpak" }, build_flatpak_user_remote, 0 } }, NULL, 0, has_flatpak_user_remote },
 	{ "bus",
 	  { "dbus-daemon" },
 	  { { { "dbus-daemon" }, build_dbus_daemon, 0 }, { { "dbus-daemon" }, build_bundle_dbus_daemon, 1 } },
 	  NULL, 0, NULL },
+	{ "keyring", { "gnome-keyring-daemon" }, { { { "gnome-keyring-daemon" }, build_keyring, 0 } }, write_keyring_secret, 0, NULL },
+	{ "cups", { "cupsd" }, { { { "cupsd" }, build_cupsd, 0 } }, write_cups_files, 1, NULL },
+	{ "cups-queue", { "lpadmin" }, { { { "lpstat", "lpadmin" }, build_cups_queue, 0 } }, NULL, 1, has_cups_queue },
 	{ "tray", { "pc-tray" }, { { { "pc-tray" }, build_tray, 1 } }, NULL, 0, NULL },
 	{ "notifications", { "pc-notifications" }, { { { "pc-notifications" }, build_notifications, 1 } }, NULL, 0, NULL },
+	{ "mpris", { "pc-mpris" }, { { { "pc-mpris" }, build_mpris, 1 } }, NULL, 0, NULL },
 	{ "portal", { "pc-portal" }, { { { "pc-portal" }, build_portal, 1 } }, NULL, 0, NULL },
 	{ "screen-reader", { "orca" }, { { { "orca" }, build_screen_reader, 0 } }, NULL, 0, is_screen_reader_off },
 	{ "sound", { "pipewire" }, { { { "pipewire" }, build_pipewire, 0 } }, write_audio_conf, 0, NULL },
@@ -449,7 +630,7 @@ static int run_as(const struct session_target *t, const char *name, int is_root,
 	int pty = -1, pid = 0;
 	unsigned id = is_root ? 0 : CONTAINER_USER_ID;
 	struct exec_spec spec = { t->init_pid, t->cgroup_dir, c->argv, t->envp, is_root ? "/" : t->home, id, id,
-				  0, 0, 0, t->id_base, t->env->is_rootless };
+				  0, 0, 0, t->id_base, t->env->is_rootless, 0, -1 };
 	if (t->ops->exec_in(t->env, &spec, &pty, &pid, error, sizeof error)) {
 		fprintf(stderr, "pc-containerd: session %s: %s\n", name, error);
 		return 0;
@@ -551,7 +732,7 @@ int install_base_packages(const struct session_target *t)
 	if (build_base_script(profile, 1, script, sizeof script))
 		return -1;
 	char *argv[] = { "/bin/sh", "-c", script, NULL };
-	struct exec_spec spec = { t->init_pid, t->cgroup_dir, argv, t->envp, "/", 0, 0, 1, 24, 80, t->id_base, t->env->is_rootless };
+	struct exec_spec spec = { t->init_pid, t->cgroup_dir, argv, t->envp, "/", 0, 0, 1, 24, 80, t->id_base, t->env->is_rootless, 0, -1 };
 	if (t->ops->exec_in(t->env, &spec, &pty, &pid, error, sizeof error)) {
 		fprintf(stderr, "pc-containerd: base packages: %s\n", error);
 		return -1;
@@ -669,4 +850,50 @@ void apply_settings(const struct session_target *t)
 		return;
 	write_time_zone(t);
 	write_appearance(t);
+}
+
+/* ---- updates (README, "Updates") -------------------------------------------------------------- */
+
+/* The results' folder: the root script writes packages.json, the user's flatpak.json. */
+static int prepare_updates_dir(const struct session_target *t)
+{
+	if (make_dirs_in_root(t->root_fd, "var/lib/pc-containerd", 0755, give_dir_to_container, (void *)t))
+		return -1;
+	int parent = open_in_root(t->root_fd, "var/lib/pc-containerd", O_PATH | O_DIRECTORY, 0);
+	if (parent < 0)
+		return -1;
+	int failed = mkdirat(parent, "updates", 0755) && errno != EEXIST;
+	failed = failed || give_to_user(t, parent, "updates", 0755);
+	close(parent);
+	return failed ? -1 : 0;
+}
+
+int run_updates(const struct session_target *t, int is_upgrade)
+{
+	static char script[SCRIPT_MAX];
+	const struct base_profile *profile = find_base_profile(t->distro);
+	struct command c = { .count = 0, .t = t };
+	if (!profile || t->env->is_rootless || prepare_updates_dir(t) || build_updates_script(profile, is_upgrade, script, sizeof script))
+		return -1;
+	add_arg(&c, "/bin/sh");
+	add_arg(&c, "-c");
+	add_arg(&c, "%s", script);
+	int started = run_as(t, is_upgrade ? "upgrade" : "updates", 1, &c);
+	struct command user = { .count = 0, .t = t };
+	if (!build_user_updates_script(is_upgrade, script, sizeof script)) {
+		add_arg(&user, "/bin/sh");
+		add_arg(&user, "-c");
+		add_arg(&user, "%s", script);
+		run_as(t, "updates-user", 0, &user);
+	}
+	return started ? 0 : -1;
+}
+
+void clear_update_state(const struct session_target *t)
+{
+	int dir = open_in_root(t->root_fd, UPDATES_DIR, O_PATH | O_DIRECTORY, 0);
+	if (dir < 0)
+		return;
+	unlinkat(dir, "state", 0);
+	close(dir);
 }
