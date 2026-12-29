@@ -1,7 +1,11 @@
 package org.lineageos.pcterminal.core.terminal
 
-/** How a cell is drawn: colors from [TermColor] and attribute bits. */
-data class CellStyle(val fg: Int = TermColor.DEFAULT, val bg: Int = TermColor.DEFAULT, val attributes: Int = 0) {
+/**
+ * How a cell is drawn: colors from [TermColor] and attribute bits. [link] is the cell's hyperlink (OSC 8), an id that
+ * [Terminal.findLink] turns into its address; 0 is none. SGR never changes it.
+ */
+data class CellStyle(val fg: Int = TermColor.DEFAULT, val bg: Int = TermColor.DEFAULT, val attributes: Int = 0, val link: Int = 0) {
+    val hasLink get() = link != 0
     val isBold get() = has(BOLD)
     val isDim get() = has(DIM)
     val isItalic get() = has(ITALIC)

@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import org.lineageos.pcterminal.TerminalClipboard
 import org.lineageos.pcterminal.core.TerminalSession
+import org.lineageos.pcterminal.core.terminal.Osc
 import org.lineageos.pcterminal.core.terminal.TextSelection
 
 /**
@@ -15,7 +16,11 @@ import org.lineageos.pcterminal.core.terminal.TextSelection
  * open menu, with the copy, paste and select all that keys, the mouse and the menu share.
  */
 @Stable
-class TerminalViewState(val session: TerminalSession, private val clipboard: TerminalClipboard) {
+class TerminalViewState(
+    val session: TerminalSession,
+    private val clipboard: TerminalClipboard,
+    private val onOpenLink: (String) -> Unit = {},
+) {
     var scrollOffset by mutableIntStateOf(0)
         private set
     var selection by mutableStateOf<TextSelection?>(null)
@@ -50,6 +55,13 @@ class TerminalViewState(val session: TerminalSession, private val clipboard: Ter
     /** The middle button: the last selection, or the clipboard when nothing was selected yet. */
     fun pastePrimary() {
         (clipboard.primary ?: clipboard.readText())?.let(::sendPaste)
+    }
+
+    /** Ctrl+click on a hyperlink (OSC 8): Android opens web and mail addresses; true when the cell had one. */
+    fun openLink(row: Int, col: Int): Boolean {
+        val address = session.findLink(row, col, scrollOffset) ?: return false
+        if (Osc.isOpenable(address)) onOpenLink(address)
+        return true
     }
 
     fun selectAll() {

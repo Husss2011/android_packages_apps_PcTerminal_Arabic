@@ -1,6 +1,8 @@
 package org.lineageos.pcterminal.ui
 
+import android.content.Intent
 import android.graphics.Paint
+import android.net.Uri
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -112,7 +114,7 @@ fun TerminalView(
     val focus = remember { FocusRequester() }
     val context = LocalContext.current
     val clipboard = remember(context) { TerminalClipboard(context) }
-    val state = remember(tab) { TerminalViewState(tab.session, clipboard) }
+    val state = remember(tab) { TerminalViewState(tab.session, clipboard) { address -> openAddress(context, address) } }
     val doubleClickMs = LocalViewConfiguration.current.doubleTapTimeoutMillis
     val mouse = remember(state, metrics, doubleClickMs) { MouseHandler(state, metrics, doubleClickMs) }
     val currentOnShortcut by rememberUpdatedState(onShortcut)
@@ -241,9 +243,15 @@ private fun drawRun(canvas: android.graphics.Canvas, run: StyledRun, top: Float,
     paint.color = fg
     paint.isFakeBoldText = run.style.isBold
     paint.textSkewX = if (run.style.isItalic) ITALIC_SKEW else 0f
-    paint.isUnderlineText = run.style.isUnderline
+    paint.isUnderlineText = run.style.isUnderline || run.style.hasLink
     paint.isStrikeThruText = run.style.isStrikethrough
     canvas.drawText(run.text, left, top + metrics.baseline, paint)
+}
+
+/** A hyperlink's web or mail address in the app that handles it; nothing when none does. */
+private fun openAddress(context: android.content.Context, address: String) {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(address)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(intent) }
 }
 
 private fun drawCursor(canvas: android.graphics.Canvas, snapshot: TerminalSnapshot, paint: Paint, metrics: CellMetrics, palette: Palette) {

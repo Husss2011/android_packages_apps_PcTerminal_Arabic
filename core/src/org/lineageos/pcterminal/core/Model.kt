@@ -68,10 +68,23 @@ data class Features(
     val isScreenReader: Boolean,
     val isKvmAvailable: Boolean,
     val gamepadNodes: Int,
+    /** /dev/kfd for ROCm, /dev/uinput and /dev/net/tun: off until the person turns them on. */
+    val isKfd: Boolean = false,
+    val isUinput: Boolean = false,
+    val isTun: Boolean = false,
+    val isKfdAvailable: Boolean = false,
 )
 
 /** A change of the switches: only the members that are not null are sent. */
-data class FeaturesUpdate(val isGamepads: Boolean? = null, val isKvm: Boolean? = null, val isVpnFollowed: Boolean? = null, val isScreenReader: Boolean? = null)
+data class FeaturesUpdate(
+    val isGamepads: Boolean? = null,
+    val isKvm: Boolean? = null,
+    val isVpnFollowed: Boolean? = null,
+    val isScreenReader: Boolean? = null,
+    val isKfd: Boolean? = null,
+    val isUinput: Boolean? = null,
+    val isTun: Boolean? = null,
+)
 
 /** A shell on a pty: its pid inside the container and the pty master. */
 data class Shell<F>(val pid: Long, val pty: F)

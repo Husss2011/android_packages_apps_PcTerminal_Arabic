@@ -103,7 +103,7 @@ private fun DiskCard(disk: UsbDisk, ui: TerminalUi, viewModel: TerminalViewModel
     }
 }
 
-/** The switches of the containers: game controllers, KVM and the VPN (README, "Gamepads, KVM and the VPN"). */
+/** The switches of the containers: game controllers, KVM, the other host devices and the VPN (README, "Gamepads, KVM and the VPN"). */
 @Composable
 private fun FeaturesCard(features: Features, viewModel: TerminalViewModel) {
     Card(Modifier.fillMaxWidth()) {
@@ -114,6 +114,11 @@ private fun FeaturesCard(features: Features, viewModel: TerminalViewModel) {
             if (!features.isKvmAvailable) Subtitle(stringResource(R.string.feature_kvm_missing))
             FeatureRow(R.string.feature_vpn, features.isVpnFollowed, true) { viewModel.setFeatures(FeaturesUpdate(isVpnFollowed = it)) }
             FeatureRow(R.string.feature_screen_reader, features.isScreenReader, true) { viewModel.setFeatures(FeaturesUpdate(isScreenReader = it)) }
+            FeatureRow(R.string.feature_kfd, features.isKfd, features.isKfdAvailable) { viewModel.setFeatures(FeaturesUpdate(isKfd = it)) }
+            if (!features.isKfdAvailable) Subtitle(stringResource(R.string.feature_kfd_missing))
+            FeatureRow(R.string.feature_uinput, features.isUinput, true) { viewModel.setFeatures(FeaturesUpdate(isUinput = it)) }
+            Subtitle(stringResource(R.string.feature_uinput_hint))
+            FeatureRow(R.string.feature_tun, features.isTun, true) { viewModel.setFeatures(FeaturesUpdate(isTun = it)) }
         }
     }
 }

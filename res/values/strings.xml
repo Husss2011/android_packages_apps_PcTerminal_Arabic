@@ -114,4 +114,12 @@
     <string name="settings_title">Settings</string>
     <string name="setting_shift_arrows">Shift+Left and Shift+Right switch tabs</string>
     <string name="setting_shift_arrows_hint">When on, programs in the terminal no longer get these keys.</string>
+    <string name="feature_kfd">ROCm for computing on the AMD GPU</string>
+    <string name="feature_kfd_missing">This PC has no AMD GPU with ROCm.</string>
+    <string name="feature_uinput">Virtual keyboards, mice and controllers (Steam Input)</string>
+    <string name="feature_uinput_hint">Linux programs can then type and move the pointer in Android too.</string>
+    <string name="feature_tun">Network tunnels inside containers (podman, VPN tools)</string>
+    <string name="install_note_ubuntu">Firefox, Chromium and Thunderbird from apt do not work in Ubuntu here. Install them from Flathub with Flatpak.</string>
+    <string name="setting_osc52_read">Programs can read the clipboard</string>
+    <string name="setting_osc52_read_hint">Programs in the terminal, also over SSH, can read what you copied.</string>
 </resources>

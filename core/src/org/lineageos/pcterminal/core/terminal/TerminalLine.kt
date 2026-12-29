@@ -14,19 +14,24 @@ internal class TerminalLine(cols: Int) {
     var attrs = IntArray(cols)
         private set
 
+    /** The hyperlink of each cell (OSC 8), an id of [Terminal]'s; 0 is none. */
+    var links = IntArray(cols)
+        private set
+
     /** The text continues on the next line (autowrap). */
     var isWrapped = false
 
     val size: Int get() = codes.size
 
-    fun set(col: Int, code: Int, style: CellStyle) {
+    fun set(col: Int, code: Int, style: CellStyle, link: Int = 0) {
         codes[col] = code
         fg[col] = style.fg
         bg[col] = style.bg
         attrs[col] = style.attributes
+        links[col] = link
     }
 
-    fun readStyle(col: Int) = CellStyle(fg[col], bg[col], attrs[col])
+    fun readStyle(col: Int) = CellStyle(fg[col], bg[col], attrs[col], links[col])
 
     /** Blanks [from, to) with [background] (the current background, as xterm does). */
     fun erase(from: Int, to: Int, background: Int) {
@@ -35,6 +40,7 @@ internal class TerminalLine(cols: Int) {
             fg[col] = TermColor.DEFAULT
             bg[col] = background
             attrs[col] = 0
+            links[col] = 0
         }
     }
 
@@ -52,7 +58,7 @@ internal class TerminalLine(cols: Int) {
 
     private fun move(from: Int, to: Int, length: Int) {
         if (length <= 0) return
-        listOf(codes, fg, bg, attrs).forEach { System.arraycopy(it, from, it, to, length) }
+        listOf(codes, fg, bg, attrs, links).forEach { System.arraycopy(it, from, it, to, length) }
     }
 
     fun isBlank(): Boolean = codes.all { it == BLANK }
@@ -63,6 +69,7 @@ internal class TerminalLine(cols: Int) {
         fg = resized(fg, cols, TermColor.DEFAULT)
         bg = resized(bg, cols, TermColor.DEFAULT)
         attrs = resized(attrs, cols, 0)
+        links = resized(links, cols, 0)
     }
 
     private fun resized(array: IntArray, cols: Int, fill: Int) = IntArray(cols) { array.getOrElse(it) { fill } }

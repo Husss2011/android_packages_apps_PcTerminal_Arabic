@@ -55,6 +55,9 @@ class VtParser(private val handler: VtHandler) {
     private var prefix: Char? = null
     private val osc = StringBuilder()
 
+    /** The OSC string outgrew [MAX_OSC]: it is dropped, not cut (a cut clipboard text would be wrong). */
+    private var isOscOverflow = false
+
     private val stateHandlers: Map<State, (Int) -> Unit> = mapOf(
         State.GROUND to ::onGround,
         State.ESCAPE to ::onEscape,
@@ -75,7 +78,7 @@ class VtParser(private val handler: VtHandler) {
     }
 
     private fun onEscapeStart() {
-        if (state == State.OSC) handler.onOsc(osc.toString())
+        if (state == State.OSC) dispatchOsc()
         intermediates.clear()
         state = State.ESCAPE
     }
@@ -118,6 +121,7 @@ class VtParser(private val handler: VtHandler) {
 
     private fun startOsc() {
         osc.clear()
+        isOscOverflow = false
         state = State.OSC
     }
 
@@ -199,12 +203,17 @@ class VtParser(private val handler: VtHandler) {
             c == BEL -> finishOsc()
             isExecutable(c) -> Unit
             osc.length < MAX_OSC -> osc.appendCodePoint(c)
+            else -> isOscOverflow = true
         }
     }
 
     private fun finishOsc() {
         state = State.GROUND
-        handler.onOsc(osc.toString())
+        dispatchOsc()
+    }
+
+    private fun dispatchOsc() {
+        if (!isOscOverflow) handler.onOsc(osc.toString())
     }
 
     private companion object {
@@ -215,7 +224,8 @@ class VtParser(private val handler: VtHandler) {
         const val DEL = 0x7F
         const val MAX_VALUE = 65535
         const val MAX_PARAMS = 32
-        const val MAX_OSC = 4096
+        /** OSC 52 carries the copied text in base64: room for about 750 KB of it. */
+        const val MAX_OSC = 1 shl 20
         val C1 = 0x80..0x9F
         val DIGITS = '0'.code..'9'.code
         val INTERMEDIATE = 0x20..0x2F

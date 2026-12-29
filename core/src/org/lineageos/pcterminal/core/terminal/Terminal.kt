@@ -9,6 +9,12 @@ interface TerminalListener {
     fun onTitle(title: String) {}
 
     fun onBell() {}
+
+    /** The program put [text] on the clipboard (OSC 52). */
+    fun onClipboardSet(text: String) {}
+
+    /** What a program that asks for the clipboard (OSC 52 with "?") gets; null refuses it, the default. */
+    fun readClipboard(): String? = null
 }
 
 /** Mouse reporting the program asked for (DECSET 1000, 1002, 1003); recorded, not sent by this class. */
@@ -43,6 +49,10 @@ class Terminal(
     var isFocusReporting = false
         private set
 
+    /** The shell's folder as it last told it (OSC 7), a path inside the container; null until it does. */
+    var workingDirectory: String? = null
+        private set
+
     private val decoder = Utf8Decoder()
     private val parser = VtParser(this)
     private var main = Screen(rows, cols)
@@ -67,6 +77,13 @@ class Terminal(
     private var tabStops = buildTabStops(cols)
     private var charsets = CharsetState()
     private var lastPrinted = 0
+
+    /** The hyperlink new characters get (OSC 8), 0 for none, and the addresses of the ids cells still carry. */
+    private var currentLink = 0
+    private var nextLinkId = 1
+    private val links = object : LinkedHashMap<Int, String>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, String>?) = size > MAX_LINKS
+    }
 
     private data class CharsetState(val g0: Charset = Charset.ASCII, val g1: Charset = Charset.ASCII, val isShifted: Boolean = false) {
         val active get() = if (isShifted) g1 else g0
@@ -206,9 +223,43 @@ class Terminal(
 
     override fun onOsc(text: String) {
         val code = text.substringBefore(';', "")
-        if (code !in TITLE_CODES) return
-        title = text.substringAfter(';')
+        OSC_COMMANDS[code]?.invoke(this, text.substringAfter(';'))
+    }
+
+    /** The address of a cell's [CellStyle.link]; null when it is none or so old that it was forgotten. */
+    fun findLink(id: Int): String? = links[id]
+
+    private fun setTitle(text: String) {
+        title = text
         listener.onTitle(title)
+    }
+
+    /** OSC 7: "file://host/path", the path percent-encoded. The host is the container's; any is taken. */
+    private fun setWorkingDirectory(text: String) {
+        workingDirectory = Osc.parseFileUrl(text) ?: return
+    }
+
+    /** OSC 8: "params;address" starts a link, an empty address ends it. */
+    private fun setLink(text: String) {
+        val address = text.substringAfter(';', "")
+        if (address.isEmpty() || address.length > MAX_LINK_LENGTH) {
+            currentLink = 0
+            return
+        }
+        if (links[currentLink] == address) return
+        currentLink = nextLinkId++
+        links[currentLink] = address
+    }
+
+    /** OSC 52: "selections;data", data in base64, or "?" to ask for the clipboard. */
+    private fun useClipboard(text: String) {
+        val selections = text.substringBefore(';')
+        val data = text.substringAfter(';', "")
+        if (data == "?") {
+            listener.readClipboard()?.let { reply("$OSC52;$selections;${Osc.encodeBase64(it)}$BEL") }
+            return
+        }
+        Osc.decodeBase64(data)?.takeIf { it.isNotEmpty() }?.let(listener::onClipboardSet)
     }
 
     // ---- printing ------------------------------------------------------------------------------
@@ -246,8 +297,8 @@ class Terminal(
         if (target.codes[col] == TerminalLine.WIDE_TAIL && col > 0) target.codes[col - 1] = TerminalLine.BLANK
         val end = col + width
         if (end < cols && target.codes[end] == TerminalLine.WIDE_TAIL) target.codes[end] = TerminalLine.BLANK
-        target.set(col, codePoint, style)
-        if (width == 2) target.set(col + 1, TerminalLine.WIDE_TAIL, style)
+        target.set(col, codePoint, style, currentLink)
+        if (width == 2) target.set(col + 1, TerminalLine.WIDE_TAIL, style, currentLink)
     }
 
     private fun advance(width: Int) {
@@ -575,6 +626,7 @@ class Terminal(
         isFocusReporting = false
         title = ""
         lastPrinted = 0
+        currentLink = 0
         moveTo(0, 0)
     }
 
@@ -583,7 +635,21 @@ class Terminal(
         private const val TAB_WIDTH = 8
         private const val INSERT_MODE = 4
         private const val CSI = "\u001b["
-        private val TITLE_CODES = setOf("0", "2")
+        private const val OSC52 = "\u001b]52"
+        private const val BEL = "\u0007"
+        private const val MAX_LINKS = 4096
+        private const val MAX_LINK_LENGTH = 2048
+
+        private fun osc(action: Terminal.(String) -> Unit) = action
+
+        /** OSC 0 and 2 the title, 7 the folder, 8 hyperlinks, 52 the clipboard. */
+        private val OSC_COMMANDS: Map<String, Terminal.(String) -> Unit> = mapOf(
+            "0" to Terminal::setTitle,
+            "2" to Terminal::setTitle,
+            "7" to Terminal::setWorkingDirectory,
+            "8" to Terminal::setLink,
+            "52" to Terminal::useClipboard,
+        )
 
         private fun control(action: Terminal.() -> Unit) = action
         private fun esc(action: Terminal.() -> Unit) = action

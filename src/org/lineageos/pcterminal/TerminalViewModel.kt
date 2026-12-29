@@ -32,6 +32,7 @@ import org.lineageos.pcterminal.core.FeaturesUpdate
 import org.lineageos.pcterminal.core.Formats
 import org.lineageos.pcterminal.core.ImageIndex
 import org.lineageos.pcterminal.core.Names
+import org.lineageos.pcterminal.core.ProgramClipboard
 import org.lineageos.pcterminal.core.Tabs
 import org.lineageos.pcterminal.core.UsbDevice
 import org.lineageos.pcterminal.core.UsbDisk
@@ -74,6 +75,8 @@ data class TerminalUi(
     val backup: BackupState? = null,
     /** Shift+Left and Shift+Right switch tabs (Settings page); off, programs in the terminal get them. */
     val isShiftArrowsSwitchingTabs: Boolean = false,
+    /** Programs in the terminal may read the clipboard with OSC 52 (Settings page); setting it is always allowed. */
+    val isClipboardReadAllowed: Boolean = false,
 )
 
 /** The tab of the Android shell: no container can have this name (they are lower case). */
@@ -88,6 +91,7 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
                 application.getSystemService(UserManager::class.java)?.isAdminUser == true
             }.getOrDefault(false),
             isShiftArrowsSwitchingTabs = settings.getBoolean(KEY_SHIFT_ARROWS_SWITCH_TABS, false),
+            isClipboardReadAllowed = settings.getBoolean(KEY_CLIPBOARD_READ, false),
         )
     )
     val ui: StateFlow<TerminalUi> = state
@@ -144,6 +148,23 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
         state.update { it.copy(isShiftArrowsSwitchingTabs = isOn) }
     }
 
+    fun setClipboardReadAllowed(isOn: Boolean) {
+        settings.edit().putBoolean(KEY_CLIPBOARD_READ, isOn).apply()
+        state.update { it.copy(isClipboardReadAllowed = isOn) }
+    }
+
+    /** OSC 52 of every tab: the system clipboard, read only while the switch allows it. */
+    private val programClipboard = object : ProgramClipboard {
+        private val clipboard = TerminalClipboard(application)
+
+        override fun write(text: String) = clipboard.copy(text)
+
+        override fun read(): String? = if (state.value.isClipboardReadAllowed) clipboard.readText() else null
+    }
+
+    private fun openTab(container: String, isRoot: Boolean, pty: FileDescriptor, rows: Int, cols: Int) =
+        addTab(TerminalTab(container, isRoot, pty, rows, cols, ::sendResize, programClipboard))
+
     fun refresh() {
         viewModelScope.launch(Dispatchers.IO) { reloadContainers() }
     }
@@ -155,7 +176,8 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
 
     // ---- shells --------------------------------------------------------------------------
 
-    fun openShell(name: String, asRoot: Boolean) {
+    /** A shell of [name], in [cwd] (a folder inside the container) or the home. */
+    fun openShell(name: String, asRoot: Boolean, cwd: String? = null) {
         viewModelScope.launch(Dispatchers.IO) {
             withBusy(name) {
                 val (rows, cols) = lastSize
@@ -165,10 +187,10 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
                 val opened = DaemonConnection.withClient { client ->
                     // A stopped container starts here with the network's name servers.
                     client.start(name, dns, vpn)
-                    client.openShell(name, rows, cols, asRoot)
+                    client.openShell(name, rows, cols, asRoot, cwd = cwd)
                 }
                 when (val result = opened) {
-                    is DaemonResult.Ok -> addTab(TerminalTab(name, asRoot, result.value.pty, rows, cols, ::sendResize))
+                    is DaemonResult.Ok -> openTab(name, asRoot, result.value.pty, rows, cols)
                     is DaemonResult.Failed -> state.update { it.copy(error = result.error) }
                 }
                 reloadContainers()
@@ -192,7 +214,7 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
                     client.openShell(name, rows, cols, argv = argv, cwd = cwd)
                 }
                 when (val result = opened) {
-                    is DaemonResult.Ok -> addTab(TerminalTab(name, false, result.value.pty, rows, cols, ::sendResize))
+                    is DaemonResult.Ok -> openTab(name, false, result.value.pty, rows, cols)
                     is DaemonResult.Failed -> state.update { it.copy(error = result.error) }
                 }
             }
@@ -205,7 +227,7 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch(Dispatchers.IO) {
             val (rows, cols) = lastSize
             when (val result = DaemonConnection.withClient { it.openAndroidShell(rows, cols) }) {
-                is DaemonResult.Ok -> addTab(TerminalTab(ANDROID_SHELL, false, result.value.pty, rows, cols, ::sendResize))
+                is DaemonResult.Ok -> openTab(ANDROID_SHELL, false, result.value.pty, rows, cols)
                 is DaemonResult.Failed -> state.update { it.copy(error = result.error) }
             }
         }
@@ -242,11 +264,11 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
 
     fun closeTab(tab: TerminalTab) = tab.close()
 
-    /** A new shell in the container of the tab in front, or the picker when there is none. */
+    /** A new shell in the container of the tab in front, in the folder its shell reported (OSC 7), or the picker. */
     fun openNewTab() {
         val current = state.value.tabs.current ?: return show(Page.PICKER)
         if (current.container == ANDROID_SHELL) return openAndroidShell()
-        openShell(current.container, current.isRoot)
+        openShell(current.container, current.isRoot, current.session.workingDirectory)
     }
 
     fun onTerminalSize(rows: Int, cols: Int) {
@@ -515,3 +537,4 @@ private const val COMPOSITOR_PACKAGE = "org.lineageos.pcwayland"
 private const val COMPOSITOR_SERVICE = "org.lineageos.pcwayland.CompositorService"
 private const val SETTINGS_PREFS = "settings"
 private const val KEY_SHIFT_ARROWS_SWITCH_TABS = "shift_arrows_switch_tabs"
+private const val KEY_CLIPBOARD_READ = "osc52_read"

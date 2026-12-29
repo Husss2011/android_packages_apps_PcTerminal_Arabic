@@ -221,14 +221,21 @@ class MouseHandler(private val state: TerminalViewState, private val metrics: Ce
 
     /** The terminal's own use: select with the left button, the menu on the right one, paste with the middle one. */
     private inner class SelectionMouse : MouseTarget {
-        private val presses: Map<MouseButton, (PointerInputChange) -> Unit> = mapOf(
-            MouseButton.LEFT to ::startSelection,
-            MouseButton.RIGHT to { change -> state.menuPosition = change.position },
-            MouseButton.MIDDLE to { _ -> state.pastePrimary() },
+        private val presses: Map<MouseButton, (PointerInputChange, PointerEvent) -> Unit> = mapOf(
+            MouseButton.LEFT to ::onLeftPress,
+            MouseButton.RIGHT to { change, _ -> state.menuPosition = change.position },
+            MouseButton.MIDDLE to { _, _ -> state.pastePrimary() },
         )
 
         override fun onPress(button: MouseButton, change: PointerInputChange, event: PointerEvent) {
-            presses[button]?.invoke(change)
+            presses[button]?.invoke(change, event)
+        }
+
+        /** Ctrl+click opens a hyperlink, as in other terminals; any other click starts a selection. */
+        private fun onLeftPress(change: PointerInputChange, event: PointerEvent) {
+            val (row, col) = findCell(change.position)
+            if (event.keyboardModifiers.isCtrlPressed && state.openLink(row, col)) return
+            startSelection(change)
         }
 
         override fun onRelease(button: MouseButton, change: PointerInputChange, event: PointerEvent) {

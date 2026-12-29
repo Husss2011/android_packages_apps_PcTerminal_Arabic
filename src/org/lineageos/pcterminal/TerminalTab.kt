@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import org.lineageos.pcterminal.core.ProgramClipboard
 import org.lineageos.pcterminal.core.TerminalSession
 
 /** One open shell: its pty, the terminal fed by a reader thread, and a counter that bumps on every change. */
@@ -21,9 +22,10 @@ class TerminalTab(
     rows: Int,
     cols: Int,
     onResize: (FileDescriptor, Int, Int) -> Unit,
+    clipboard: ProgramClipboard? = null,
 ) {
     val id: Long = NEXT_ID.incrementAndGet()
-    val session = TerminalSession(rows, cols, FileOutputStream(pty)) { r, c -> onResize(pty, r, c) }
+    val session = TerminalSession(rows, cols, FileOutputStream(pty), { r, c -> onResize(pty, r, c) }, clipboard)
     private val changes = MutableStateFlow(0L)
     val version: StateFlow<Long> = changes
 

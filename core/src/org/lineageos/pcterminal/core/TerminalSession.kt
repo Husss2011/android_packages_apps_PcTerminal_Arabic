@@ -15,20 +15,35 @@ import org.lineageos.pcterminal.core.terminal.TerminalSnapshot
 import org.lineageos.pcterminal.core.terminal.TextSelection
 import org.lineageos.pcterminal.core.terminal.TextSelector
 
+/** The clipboard that programs in the terminal reach with OSC 52. */
+interface ProgramClipboard {
+    fun write(text: String)
+
+    /** The clipboard's text for a program that asks; null when reading is not allowed or there is none. */
+    fun read(): String?
+}
+
 /**
  * A terminal bound to a shell's pty: [runReader] feeds it the shell's output, keys and pastes go to
- * [output], and a new window size goes to [onResize] (the daemon's resize). Safe to use from the reader
- * thread and the UI thread.
+ * [output], and a new window size goes to [onResize] (the daemon's resize). Programs set (and, when [clipboard]
+ * allows, read) the clipboard through [clipboard]. Safe to use from the reader thread and the UI thread.
  */
 class TerminalSession(
     rows: Int,
     cols: Int,
     private val output: OutputStream,
     private val onResize: (Int, Int) -> Unit,
+    private val clipboard: ProgramClipboard? = null,
 ) {
     private val lock = Any()
     private val terminal = Terminal(rows, cols, listener = object : TerminalListener {
         override fun onOutput(bytes: ByteArray) = write(bytes)
+
+        override fun onClipboardSet(text: String) {
+            clipboard?.write(text)
+        }
+
+        override fun readClipboard(): String? = clipboard?.read()
     })
 
     val title: String get() = synchronized(lock) { terminal.title }
@@ -36,6 +51,9 @@ class TerminalSession(
     val cols: Int get() = synchronized(lock) { terminal.cols }
     val scrollbackSize: Int get() = synchronized(lock) { terminal.scrollbackSize }
     val isAlternateScreen: Boolean get() = synchronized(lock) { terminal.isAlternateScreen }
+
+    /** The folder the shell last reported (OSC 7), for a new tab; null when it never did. */
+    val workingDirectory: String? get() = synchronized(lock) { terminal.workingDirectory }
 
     /** The mouse reporting the program asked for: when not NONE, clicks go to the program. */
     val mouseTracking: MouseTracking get() = synchronized(lock) { terminal.mouseTracking }
@@ -77,6 +95,13 @@ class TerminalSession(
     /** The text [selection] covers, empty when it covers nothing. */
     fun readText(selection: TextSelection): String = synchronized(lock) {
         TextSelector.resolve(terminal, selection)?.let { TextSelector.readText(terminal, it) }.orEmpty()
+    }
+
+    /** The address of the hyperlink (OSC 8) on screen [row], [col] when the view is [scrollOffset] lines up, or null. */
+    fun findLink(row: Int, col: Int, scrollOffset: Int): String? = synchronized(lock) {
+        val line = terminal.readNumberedLine(terminal.findLineNumber(row, scrollOffset)) ?: return null
+        val run = line.runs.firstOrNull { col >= it.column && col < it.column + it.cells } ?: return null
+        run.style.link.takeIf { it != 0 }?.let(terminal::findLink)
     }
 
     fun selectAll(): TextSelection? = synchronized(lock) { TextSelector.selectAll(terminal) }

@@ -35,6 +35,15 @@ fun SettingsPage(ui: TerminalUi, viewModel: TerminalViewModel) {
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.setting_osc52_read), Modifier.weight(1f))
+                        Switch(checked = ui.isClipboardReadAllowed, onCheckedChange = viewModel::setClipboardReadAllowed)
+                    }
+                    Text(
+                        stringResource(R.string.setting_osc52_read_hint),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }

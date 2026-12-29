@@ -114,4 +114,12 @@
     <string name="settings_title">Настройки</string>
     <string name="setting_shift_arrows">Shift+Влево и Shift+Вправо переключают вкладки</string>
     <string name="setting_shift_arrows_hint">Когда включено, программы в терминале больше не получают эти клавиши.</string>
+    <string name="feature_kfd">ROCm для вычислений на GPU AMD</string>
+    <string name="feature_kfd_missing">На этом ПК нет GPU AMD с ROCm.</string>
+    <string name="feature_uinput">Виртуальные клавиатуры, мыши и геймпады (Steam Input)</string>
+    <string name="feature_uinput_hint">Тогда программы Linux смогут печатать и двигать указатель и в Android.</string>
+    <string name="feature_tun">Сетевые туннели внутри контейнеров (podman, VPN)</string>
+    <string name="install_note_ubuntu">Firefox, Chromium и Thunderbird из apt в Ubuntu здесь не работают. Установите их из Flathub через Flatpak.</string>
+    <string name="setting_osc52_read">Программы могут читать буфер обмена</string>
+    <string name="setting_osc52_read_hint">Программы в терминале, в том числе по SSH, смогут читать скопированное.</string>
 </resources>

@@ -107,6 +107,12 @@ private fun DistroCard(group: DistroGroup, onChoose: (DistroImage) -> Unit) {
     }
 }
 
+/**
+ * What a distribution's packages do differently here. Ubuntu's apt Firefox, Chromium and Thunderbird only install a
+ * snap, and the container keeps snapd out (README, "Snap").
+ */
+private val DISTRO_NOTES: Map<String, Int> = mapOf("ubuntu" to R.string.install_note_ubuntu)
+
 @Composable
 private fun NameForm(
     image: DistroImage,
@@ -121,6 +127,7 @@ private fun NameForm(
     val problem = findNameProblem(name, ui.containers.map { it.name }.toSet())
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(stringResource(R.string.install_chosen, image.distro, image.release), style = MaterialTheme.typography.titleMedium)
+        DISTRO_NOTES[image.distro]?.let { Text(stringResource(it), style = MaterialTheme.typography.bodySmall) }
         OutlinedTextField(
             value = name,
             onValueChange = onName,

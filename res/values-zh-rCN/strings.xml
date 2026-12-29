@@ -114,4 +114,12 @@
     <string name="settings_title">设置</string>
     <string name="setting_shift_arrows">Shift+左方向键和 Shift+右方向键切换标签页</string>
     <string name="setting_shift_arrows_hint">开启后，终端中的程序将不再收到这些按键。</string>
+    <string name="feature_kfd">用于 AMD GPU 计算的 ROCm</string>
+    <string name="feature_kfd_missing">此电脑没有支持 ROCm 的 AMD GPU。</string>
+    <string name="feature_uinput">虚拟键盘、鼠标和手柄（Steam Input）</string>
+    <string name="feature_uinput_hint">开启后，Linux 程序也能在 Android 中输入文字和移动指针。</string>
+    <string name="feature_tun">容器内的网络隧道（podman、VPN 工具）</string>
+    <string name="install_note_ubuntu">在这里，Ubuntu 中 apt 提供的 Firefox、Chromium 和 Thunderbird 无法使用。请通过 Flatpak 从 Flathub 安装。</string>
+    <string name="setting_osc52_read">允许程序读取剪贴板</string>
+    <string name="setting_osc52_read_hint">终端中的程序（包括通过 SSH 运行的）可以读取你复制的内容。</string>
 </resources>

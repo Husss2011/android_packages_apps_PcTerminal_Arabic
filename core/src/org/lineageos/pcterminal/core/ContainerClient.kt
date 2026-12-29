@@ -60,6 +60,9 @@ class ContainerClient<F>(private val transport: Transport<F>) {
             update.isKvm?.let { "kvm" to it },
             update.isVpnFollowed?.let { "vpn" to if (it) "follow" else "bypass" },
             update.isScreenReader?.let { "screen_reader" to it },
+            update.isKfd?.let { "kfd" to it },
+            update.isUinput?.let { "uinput" to it },
+            update.isTun?.let { "tun" to it },
         ).toMap()
         return request(mapOf("cmd" to "features") + members) { reply ->
             Features(
@@ -69,6 +72,10 @@ class ContainerClient<F>(private val transport: Transport<F>) {
                 reply["screen_reader"] == true,
                 reply["kvm_available"] == true,
                 reply.long("gamepad_nodes")?.toInt() ?: 0,
+                isKfd = reply["kfd"] == true,
+                isUinput = reply["uinput"] == true,
+                isTun = reply["tun"] == true,
+                isKfdAvailable = reply["kfd_available"] == true,
             )
         }
     }
